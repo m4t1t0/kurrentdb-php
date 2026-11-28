@@ -1,0 +1,60 @@
+# Continuous integration for kurrentdb-php-client.
+#
+# Matrix: PHP 8.4/8.5 × KurrentDB latest/previous-LTS — matching the
+# supported runtime floors (product spec) and the wire-validated server
+# versions. Images are digest-pinned in docker-compose.yml/tests/Dockerfile
+# (supply-chain: see the security review notes); actions are pinned by SHA.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['contracts/*', 'client/*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: acceptance (php ${{ matrix.php }} · kurrentdb ${{ matrix.kurrentdb }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.4'
+            kurrentdb: 'latest'
+            php-image: 'php:8.4-cli@sha256:d63e8b80cd4c6cfd01cfa7c910522e299cdc7ca1a2b6d6563db48df3c17e6c55'
+            kurrentdb-image: 'kurrentplatform/kurrentdb@sha256:3be282a8ecab408c73a656acb634e85edfb72e5b0355781aaee94192f168666d'
+          - php: '8.5'
+            kurrentdb: 'latest'
+            php-image: 'php:8.5-cli@sha256:e33c9c494e41d56e18c4e9609b98dbdeac68682916cd7d2917582492a6e15618'
+            kurrentdb-image: 'kurrentplatform/kurrentdb@sha256:3be282a8ecab408c73a656acb634e85edfb72e5b0355781aaee94192f168666d'
+          - php: '8.4'
+            kurrentdb: 'lts'
+            php-image: 'php:8.4-cli@sha256:d63e8b80cd4c6cfd01cfa7c910522e299cdc7ca1a2b6d6563db48df3c17e6c55'
+            kurrentdb-image: 'kurrentplatform/kurrentdb@sha256:3594acd98fc606a2504ebaf169bb4e545324e38104b34ba1b066ac498cada9e6'
+          - php: '8.5'
+            kurrentdb: 'lts'
+            php-image: 'php:8.5-cli@sha256:e33c9c494e41d56e18c4e9609b98dbdeac68682916cd7d2917582492a6e15618'
+            kurrentdb-image: 'kurrentplatform/kurrentdb@sha256:3594acd98fc606a2504ebaf169bb4e545324e38104b34ba1b066ac498cada9e6'
+    env:
+      PHP_IMAGE: ${{ matrix.php-image }}
+      KURRENTDB_IMAGE: ${{ matrix.kurrentdb-image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start the harness stack
+        run: docker compose up -d --build
+
+      - name: Wait for KurrentDB health
+        run: timeout 90 sh -c 'until curl -fs http://localhost:2113/health/live; do sleep 2; done'
+
+      - name: Install dependencies
+        run: docker compose exec -T php composer install --no-interaction
+
+      - name: Run the acceptance suite
+        run: docker compose exec -T php vendor/bin/phpunit

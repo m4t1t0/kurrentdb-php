@@ -1,6 +1,9 @@
 services:
   kurrentdb:
-    image: kurrentplatform/kurrentdb:latest
+    # supply-chain pinned BY DIGEST (floating tags can be re-pointed);
+    # defaults to the image verified in the spike. CI overrides
+    # KURRENTDB_IMAGE per matrix lane (latest vs previous LTS).
+    image: ${KURRENTDB_IMAGE:-kurrentplatform/kurrentdb@sha256:3be282a8ecab408c73a656acb634e85edfb72e5b0355781aaee94192f168666d}
     # stable KurrentDB images are amd64-only; Apple Silicon runs them emulated,
     # which also matches GitHub Actions' amd64 runners (platform parity)
     platform: linux/amd64
@@ -9,7 +12,11 @@ services:
       - "2113:2113"
 
   php:
-    build: tests
+    build:
+      context: tests
+      args:
+        # PHP_IMAGE carries its own digest pin (see tests/Dockerfile)
+        PHP_IMAGE: ${PHP_IMAGE:-php:8.4-cli@sha256:d63e8b80cd4c6cfd01cfa7c910522e299cdc7ca1a2b6d6563db48df3c17e6c55}
     volumes:
       - .:/repo
     depends_on:
