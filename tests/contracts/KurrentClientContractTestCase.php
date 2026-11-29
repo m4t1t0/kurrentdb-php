@@ -227,6 +227,43 @@ abstract class KurrentClientContractTestCase extends TestCase
         self::assertSame(["ea@$streamA", "eb@$streamB"], $types, '`$all` read order is log order');
     }
 
+    public function testReadAllEventsServerSideFilterExcludesSystemStreams(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        $client->append($stream, [\Kurrent\EventData::json('visible', [])], ExpectedStreamState::NoStream);
+
+        // server-side exclusion (ReadReq FilterOptions, prefix axis): NO
+        // `$`-prefixed stream may reach the envelope
+        $filter = new \Kurrent\ReadFilter(\Kurrent\ReadFilterKind::StreamName, ['$'], include: false);
+        $seen = [];
+        foreach ($client->readAllEvents(\Kurrent\ReadOptions::all(filter: $filter)) as $resolved) {
+            $seen[] = $resolved->streamName;
+        }
+
+        self::assertNotEmpty($seen, 'the user stream must survive the exclude filter');
+        foreach ($seen as $name) {
+            self::assertStringStartsNotWith('$', $name, "system stream $name leaked through the server-side filter");
+        }
+    }
+
+    public function testReadAllEventsServerSideFilterIncludesByPrefix(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        $client->append($stream, [\Kurrent\EventData::json('mine', [])], ExpectedStreamState::NoStream);
+
+        // include = only matching events: expressed on the wire as a
+        // negative-lookahead regex (the server filter always excludes)
+        $filter = new \Kurrent\ReadFilter(\Kurrent\ReadFilterKind::StreamName, [$stream], include: true);
+        $seen = [];
+        foreach ($client->readAllEvents(\Kurrent\ReadOptions::all(filter: $filter)) as $resolved) {
+            $seen[] = \sprintf('%s@%s', $resolved->eventType, $resolved->streamName);
+        }
+
+        self::assertSame(["mine@$stream"], $seen, 'the include filter must pass ONLY the matching stream');
+    }
+
     public function testGlobalCommitPositionMatchesTheLastAppend(): void
     {
         $client = $this->createClient();

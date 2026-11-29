@@ -12,9 +12,10 @@ namespace Kurrent;
  * booleans + two sequences because it makes the invalid combinations
  * unrepresentable.
  *
- * Strings are regexes for the reference-compatible shapes (exclude lists) and
- * prefixes for include lists — implementations validate against the protocol
- * (one of regex/oneof member per filter kind), see the mapping note §3.
+ * Wire semantics (verified): a server-side `$all` filter INCLUDES matching
+ * events — so `include: true` maps to the prefix list and `include: false`
+ * to a negative-lookahead regex over the prefixes. Match axis (kind) picks
+ * the wire expression: stream names or event types.
  *
  * **No default filter exists in this contract**: reads stay explicit and
  * `$`-stream/system events pass through unless filtered by the caller.

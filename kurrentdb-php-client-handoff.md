@@ -190,6 +190,12 @@ Link: https://pkg.go.dev/github.com/phillarmonic/franken-zstd-go
   Wire facts: send one DATA chunk per frame, no `content-length`, `requires-leader: true` on appends, `ReadReq` requires `uuid_option`, `StreamIdentifier.stream_name`=field 3 (bytes), `shared.UUID{structured=1|string=2}`, server generates `created` metadata, `WrongExpectedVersion` comes in the response body with `grpc-status` still 0.
 - [x] Read-side wire facts *(contract-suite round, 2026-11-10)*:
   `ReadResp.ReadEvent.RecordedEvent.stream_revision` = field 3 (uint64, omitted when 0); `ReadReq.Options.read_direction` = field 3 enum (`Backwards=1`, Forwards=0 omitted — an `end`-anchored read *without* Backwards is a server error: "fromEventNumber should be non negative"); `end`+`Backwards` and `start`+`Forwards` are the only sane null-position anchors; not-leader redirects travel as `exception: not-leader` + `leader-endpoint-host`/`leader-endpoint-port` trailers; every gRPC frame must carry the 5-byte prefix or the server handler throws.
+- [x] Filter wire facts *(server-side filter wiring, 2026-11-11)*:
+  a server-side `$all` filter **INCLUDES the matching events** (grpcurl-verified: prefix `$` returns only `$`-streams — the intuitive "exclude" reading is backwards);
+  `FilterOptions` REQUIRES a window (`max` uint32 or `count` empty — a filter without one is "The combination of (All, None, Forwards, Filter) is invalid");
+  `Options.count` must also be present for filtered reads;
+  the contract's include direction maps to the prefix list, exclude to a negative-lookahead regex `^(?!(?:…))`;
+  grpcurl JSON keys for oneofs are the MEMBER field names (oneof names like `filter`/`window` are not fields).
 - [x] All-side wire facts *(backwards-`$all` contract test, 2026-11-10)*:
   `ReadReq.Options.AllOptions.end` = field **3** (streams.proto:57 — *asymmetric* with the single-stream StreamOptions, where `end` = field 4); count accepts the full `2^63-1` "unbounded" convention; client-side white-lists for the uuid `string` form are equivalent to `structured` on reads.
 - [ ] Metadata and deadlines: per-call metadata, deadline propagation (`grpc-timeout` header sent; parsing verified incoming), TLS options from `kurrentdb://`.

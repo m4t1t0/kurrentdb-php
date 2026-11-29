@@ -139,6 +139,7 @@ final class AmphpKurrentClient implements KurrentClientInterface
                     : [$allPosition->commitPosition, $allPosition->preparePosition],
                 self::effectiveLimit($readOptions),
                 $readOptions->backwards,
+                $readOptions->filter, // SERVER-side filter — events no longer ship unfiltered
             )),
             $options,
         );
@@ -307,7 +308,7 @@ final class AmphpKurrentClient implements KurrentClientInterface
                     $payload = \substr($buffer, 5, $len);
                     $buffer = \substr($buffer, 5 + $len);
 
-                    $parsed = StreamsProtocol::parseReadResponse($payload);
+                    $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
                     if (($parsed['type'] ?? null) === 'stream_not_found') {
                         // deleted/truncated-before streams read as EMPTY (the
                         // contract's truncate-before semantics; StreamNotFound
@@ -317,7 +318,9 @@ final class AmphpKurrentClient implements KurrentClientInterface
                         $empty = true;
                         continue;
                     }
-                    $resolvedEvent = $parsed['type'] === 'event' ? $this->resolvedEvent($parsed['event']) : null;
+                    $resolvedEvent = $parsed['type'] === 'event'
+                        ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null)
+                        : null;
                     if ($resolvedEvent !== null && self::passesFilter($resolvedEvent, $filter)) {
                         yield $resolvedEvent;
                     }
@@ -351,7 +354,7 @@ final class AmphpKurrentClient implements KurrentClientInterface
         return $filter->include ? $matches : !$matches;
     }
 
-    private function resolvedEvent(array $event): ResolvedEvent
+    private function resolvedEvent(array $event, null|array $linkEvent = null): ResolvedEvent
     {
         $created = $event['created_ticks'] ?? null;
 
@@ -368,7 +371,7 @@ final class AmphpKurrentClient implements KurrentClientInterface
             ),
             recordedAt: self::createdDate($created),
             contentType: $event['content_type'] ?? EventData::CONTENT_TYPE_OCTET_STREAM,
-            link: null, // $> resolution (resolveLinks:true) lands with v0.2's link polish
+            link: $linkEvent === null ? null : $this->resolvedEvent($linkEvent), // the $> link's OWN envelope (its id is the ack target)
         );
     }
 

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kurrent\Amphp;
 
 use Kurrent\Exception\WrongExpectedVersionException;
+use Kurrent\ReadFilter;
+use Kurrent\ReadFilterKind;
 
 /**
  * Hand-built messages for the v1 Streams API
@@ -129,7 +131,7 @@ final class StreamsProtocol
      *
      * @param string|array{0:int,1:int}|null $from 'start'|'end'|Position pair
      */
-    public static function readAllReq(string|array|null $from = 'start', int $count = 100, bool $backwards = false): string
+    public static function readAllReq(string|array|null $from = 'start', int $count = 100, bool $backwards = false, null|ReadFilter $filter = null): string
     {
         $allOptions = match (true) {
             $from === null || $from === 'start' => Protobuf::msg(2, ''),
@@ -137,15 +139,51 @@ final class StreamsProtocol
             default => Protobuf::msg(1, Protobuf::num(1, $from[0], force: true) . Protobuf::num(2, $from[1], force: true)),
         };
 
-        return Protobuf::msg(1, self::readReqPayload(Protobuf::msg(2, $allOptions), $count, $backwards));
+        return Protobuf::msg(1, self::readReqPayload(Protobuf::msg(2, $allOptions), $count, $backwards, $filter));
     }
 
-    private static function readReqPayload(string $positionOption, int $count, bool $backwards = false): string
+    /**
+     * ReadReq.Options.FilterOptions (field 7) from the contract's ReadFilter
+     * (streams.proto:36-44): oneof filter { stream_identifier=1 | event_type=2 }
+     * (Expression{regex=1, prefix=2}), oneof window { max=3 | count=4 },
+     * checkpoint_interval_multiplier=5.
+     *
+     * Wire semantics (grpcurl-verified 2026-11-11): a server-side filter
+     * INCLUDES the matching events. The contract's exclude direction is
+     * therefore expressed as a negative-lookahead regex (drop everything not
+     * matching = keep only non-matches); the include direction maps 1:1 to
+     * the prefix list.
+     */
+    public static function filterOptions(ReadFilter $filter): string
+    {
+        $expression = $filter->include
+            ? \implode('', \array_map(static fn (string $prefix): string => Protobuf::bytes(2, $prefix), $filter->strings))
+            : Protobuf::bytes(1, self::excludeRegex($filter->strings));
+        $expressionField = $filter->kind === ReadFilterKind::StreamName ? 1 : 2;
+
+        return Protobuf::msg(7,
+            Protobuf::msg($expressionField, $expression)
+            . Protobuf::msg(4, '')   // window: count (unbounded search window for reads)
+            . Protobuf::num(5, 1, force: true), // checkpoint multiplier (read-irrelevant; validated >= 1)
+        );
+    }
+
+    /** exclude = include-everything-not-matching: negative-lookahead union. */
+    private static function excludeRegex(array $strings): string
+    {
+        $alternatives = \implode('|', \array_map(static fn (string $prefix): string => \preg_quote($prefix, '/'), $strings));
+
+        return '^(?!(?:' . $alternatives . '))';
+    }
+
+    private static function readReqPayload(string $positionOption, int $count, bool $backwards = false, null|ReadFilter $filter = null): string
     {
         return $positionOption
             . Protobuf::num(3, $backwards ? 1 : 0) // (ReadReq.Options) ReadDirection read_direction=3: Backwards=1, Forwards=0 omitted
             . Protobuf::num(5, $count, force: true)
-            . Protobuf::msg(8, '')  // no_filter
+            . ($filter === null
+                ? Protobuf::msg(8, '')  // no_filter
+                : self::filterOptions($filter))
             . Protobuf::msg(9, Protobuf::msg(1, '')); // uuid_option: structured
     }
 
@@ -212,7 +250,7 @@ final class StreamsProtocol
     }
 
     /** Parse one ReadResp: event=1, stream_not_found=4 (others: confirmation etc). */
-    public static function parseReadResponse(string $msg): array
+    public static function parseReadResponse(string $msg, bool $withLink = false): array
     {
         foreach (Protobuf::fields($msg) as [$field, , $value]) {
             if ($field === 4) {
@@ -223,9 +261,16 @@ final class StreamsProtocol
                 foreach (Protobuf::fields($value) as [$f, , $v]) {
                     match ($f) {
                         1 => $event['event'] = self::parseRecordedEvent(Protobuf::fields($v)),
+                        // the `$>` link event (ReadResp.ReadEvent field 2):
+                        // present on projected streams read with resolve_links;
+                        // `event` (field 1) then carries the RESOLVED target
+                        2 => $event['link'] = self::parseRecordedEvent(Protobuf::fields($v)),
                         3 => $event['commit_position'] = $v,
                         default => null,
                     };
+                }
+                if (!$withLink) {
+                    unset($event['link']);
                 }
 
                 return $event;
