@@ -21,6 +21,7 @@ Key architecture decision (2026-11-05): pure PHP on **amphp** (async HTTP/2 clie
 | `.opencode/commands/grill-me.md` | The `/grill-me` command used to run the grilling session from this directory. |
 | `.opencode/commands/grill-with-docs.md` | The `/grill-with-docs` command: invokes the grill-with-docs skill on the context in `PROMPT.md`. |
 | `.opencode/commands/code-review.md` | The `/code-review` command: two-axis Standards/Spec review via the code-review skill. |
+| `.opencode/commands/diagnose.md` | The `/diagnose` command: invokes the diagnosing-bugs skill (feedback loop first, contract-suite seam). |
 | `.opencode/skills/grill-with-docs/` | The `/grill-with-docs` skill: grilling session that also writes ADRs and a glossary as it goes. |
 | `.opencode/skills/code-review/` | Review changes since a fixed point along Standards + Spec axes (parallel sub-agents). |
 | `.opencode/skills/adversarial-reviewer/` + `/adversarial-review` command | Hostile-persona review (Saboteur/New Hire/Security Auditor) — mandatory before package tags; personas MUST run on DeepSeek V4.1 Flash (`opencode-go/deepseek-v4.1-flash`), never the build model. |
