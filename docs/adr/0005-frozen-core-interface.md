@@ -39,11 +39,14 @@ current/expected), `NotLeaderException` (with redirect target),
 exceptions is a later minor release; legacy `UNKNOWN` string-sniffing
 workarounds from the Python reference are explicitly not copied.
 
-`AmphpKurrentClient` ships v0.1 implementing append, eager + lazy
-single-stream reads, lazy `$all` reads, and `currentVersion`; the remaining
-frozen methods (`deleteStream`, `tombstoneStream`, `globalCommitPosition`)
-throw `UnsupportedOperationException` until v0.2 — the interface is stable;
-the implementation fills in.
+`AmphpKurrentClient` completed the frozen core in v0.2 (2026-11-11):
+`append`, `readAll`, `reader`, `readAllEvents`, `deleteStream`,
+`tombstoneStream`, `currentVersion`, `globalCommitPosition`. The pass-1
+deferrals that v0.2 closed: `$>`-link pairing (implemented in the envelope),
+server-side filters (the wire INCLUDES matching events — documented in the
+ReadFilter contract and handoff §5.9), the typed trio. Phase-2 remaining:
+deeper rich-status detail types beyond the conflict/tombstone/not-leader set
+(the minimal `grpc-status-details-bin` decode landed with v0.2).
 
 Decided 2026-11-09 (grill session follow-up round). Precedent:
 `docs/python-client-api-mapping.md` (kurrentdbclient v1.3.6).

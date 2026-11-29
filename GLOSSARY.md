@@ -54,6 +54,26 @@ A server-managed, competing-consumer group of subscribers created on the server 
 
 ### Client API (decided 2026-11-07 grill session)
 
+**Truncate-before delete**:
+deleteStream's server semantics: the stream's events become unread (reads report not-found) while the revision pointer persists — the next append continues from the pre-delete revision. Contrast with tombstone, which ends the stream permanently.
+_Avoid_: "the stream is gone" (it isn't)
+
+**Tombstone**:
+A permanent, unrecoverable stream end marked by a `$streamDeleted` event; appends to it surface StreamDeletedException.
+_Avoid_: delete (different semantics)
+
+**Global commit position**:
+The `$all` log tail's commit position — **inclusive** (the last event's own position); a checkpoint resumes from the NEXT event, not this one.
+_Avoid_: "latest position" without the inclusive/exclusive qualifier
+
+**Server-side filter**:
+A `$all`-read `FilterOptions` expression that **INCLUDES the matching events** (wire-verified) — the contract's exclude direction is expressed as a negative-lookahead regex.
+_Avoid_: assuming "filter = exclude" (that's the Python client's default layer)
+
+**`$>`-pairing**:
+On a resolveLinks read, one envelope carries the resolved target (eventId/data) plus the `$>` link event's own envelope on `->link` — the link's id is the persistent-subscription ack target.
+_Avoid_: "link event" without saying which half
+
 **ExpectedStreamState**:
 The append precondition enum: `any`, `no_stream`, `stream_exists`, or an exact revision. Same three shared constant values prooph uses for the same server.
 _Avoid_: expected version, expectedVersion

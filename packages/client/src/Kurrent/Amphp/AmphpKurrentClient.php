@@ -30,10 +30,10 @@ use Kurrent\ResolvedEvent;
 /**
  * The pure-PHP amphp implementation of {@see KurrentClientInterface}.
  *
- * v0.1 implemented surface: `append`, `readAll`, `reader`, `readAllEvents`,
- * `currentVersion`. `deleteStream`, `tombstoneStream`, and
- * `globalCommitPosition` throw {@see UnsupportedOperationException} until
- * v0.2 (the interface is frozen per ADR-0005; the implementation fills in).
+ * v0.2 implemented surface: the FULL frozen core — `append`, `readAll`,
+ * `reader`, `readAllEvents`, `deleteStream`, `tombstoneStream`,
+ * `currentVersion`, `globalCommitPosition`. No
+ * {@see UnsupportedOperationException} remains on this implementation.
  *
  * gRPC over cleartext HTTP/2 (prior knowledge) via amphp/http-client 5.x —
  * semantics validated in the spike: no content-length on client-streaming
@@ -121,6 +121,7 @@ final class AmphpKurrentClient implements KurrentClientInterface
                     ? ($readOptions->streamRevision === null ? 'end' : $readOptions->streamRevision)
                     : ($readOptions->streamRevision ?? 'start'),
                 backwards: $readOptions->backwards,
+                resolveLinks: $readOptions->resolveLinks,
             )),
             $options,
         );
@@ -140,6 +141,7 @@ final class AmphpKurrentClient implements KurrentClientInterface
                 self::effectiveLimit($readOptions),
                 $readOptions->backwards,
                 $readOptions->filter, // SERVER-side filter — events no longer ship unfiltered
+                $readOptions->resolveLinks,
             )),
             $options,
         );
@@ -302,6 +304,10 @@ final class AmphpKurrentClient implements KurrentClientInterface
                 $buffer .= $chunk;
                 while (\strlen($buffer) >= 5) {
                     $len = \unpack('N', \substr($buffer, 1, 4))[1];
+                    // 17 MiB = the gRPC default max receive message size
+                    // (grpc-go): a hostile server may declare up to 4 GiB and
+                    // drip bytes into our buffer — reject before accumulating
+                    $len <= 17 * 1024 * 1024 || throw new KurrentException(\sprintf('server sent an oversized gRPC frame (declared %d bytes)', $len));
                     if (\strlen($buffer) < 5 + $len) {
                         break; // wait for the next chunk
                     }
@@ -315,7 +321,6 @@ final class AmphpKurrentClient implements KurrentClientInterface
                         // is deliberately outside the frozen typed set) — the
                         // remaining frames are drained and trailers verified,
                         // yielding nothing
-                        $empty = true;
                         continue;
                     }
                     $resolvedEvent = $parsed['type'] === 'event'
@@ -468,19 +473,27 @@ final class AmphpKurrentClient implements KurrentClientInterface
         }
         $attempts = 0;
         while (true) {
+            $lastOutcome = 'connection failure';
             try {
                 $response = $this->httpClient()->request(new Request(
-                    ($this->connection->tls ? 'https://' : 'http://') . $this->connection->httpAuthority() . '/health',
+                    ($this->connection->tls ? 'https://' : 'http://') . $this->connection->httpAuthority() . '/health/live',
                 ));
                 $response->getBody()->buffer();
-                $this->serverReady = true;
-                break;
-            } catch (\Throwable $error) {
-                if ($attempts++ >= 30) {
-                    throw new ServiceUnavailableException('KurrentDB did not become healthy: ' . $error->getMessage(), previous: $error);
+                $lastOutcome = 'HTTP ' . $response->getStatus();
+                // a 503 during startup is a "not yet", not a "ready" — only
+                // healthy statuses may cache the readiness flag (review-noted
+                // permanent-failure vector)
+                if (\in_array($response->getStatus(), [200, 204], true)) {
+                    $this->serverReady = true;
+                    break;
                 }
-                \Amp\delay(1);
+            } catch (\Throwable) {
+                // connection failure: keep retrying until the attempt budget
             }
+            if ($attempts++ >= 30) {
+                throw new ServiceUnavailableException(\sprintf('KurrentDB did not become healthy after %d attempts (last outcome: %s)', $attempts + 1, $lastOutcome));
+            }
+            \Amp\delay(1);
         }
     }
 
@@ -510,8 +523,12 @@ final class AmphpKurrentClient implements KurrentClientInterface
     {
         $frame = null;
         try {
-            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
-                break;
+            // consume the FULL body (unary responses are tiny): breaking out
+            // and closing early orphans the trailers future, and the typed
+            // trailer mappings in assertCompleted would never fire (round-3
+            // review-noted close-then-await ordering bug)
+            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $current) {
+                $frame ??= $current;
             }
         } finally {
             // append responses are unary: leave no half-open stream behind
@@ -536,27 +553,50 @@ final class AmphpKurrentClient implements KurrentClientInterface
      */
     private function assertCompleted(object $response, string $context): void
     {
+        // gRPC metadata may arrive in the response HEADERS *or* the trailers —
+        // Kestrel merges trailers-only failure responses into the headers
+        // (wire-verified: exception/stream-name/grpc-status all rode the
+        // headers while getTrailers() was empty). Read every field from both.
         $trailers = $response->getTrailers()->await();
-        $status = $trailers->getHeader('grpc-status') ?? (string) ($response->getHeader('grpc-status') ?? '?');
-        $message = $trailers->getHeader('grpc-message') ?? $response->getHeader('grpc-message');
+        $field = static fn (string $name): ?string => $trailers->getHeader($name) ?? $response->getHeader($name);
+        $status = $field('grpc-status') ?? '?';
+        $message = $field('grpc-message');
         if ($status === '0') {
             return;
         }
 
-        $leaderHost = $trailers->getHeader('leader-endpoint-host');
-        $leaderPort = $trailers->getHeader('leader-endpoint-port');
-        if ($leaderHost !== null && $leaderPort !== null && \ctype_digit((string) $leaderPort)) {
-            throw new NotLeaderException(
-                (string) $leaderHost,
-                (int) $leaderPort,
-                \sprintf('%s (this node is no longer the leader; redirect to %s:%d)', $context, $leaderHost, $leaderPort),
-            );
+        // rich-status decode first: typed details outrank the trailer strings
+        // (grpc-status-details-bin is the server's canonical error channel —
+        // the decoder reads the details-bin from both header sets)
+        $rich = RichStatusDecoder::toException($trailers, $context, $response->getHeader('grpc-status-details-bin'));
+        if ($rich !== null) {
+            throw $rich;
         }
 
-        // the Go client's `exception` trailer convention: `stream-deleted`
-        // + `stream-name` identifies a deleted vs tombstoned stream — mapped
-        // so the frozen StreamDeletedeException is reachable by the transport
-        if ($trailers->getHeader('exception') === 'stream-deleted') {
+        // legacy trailer conventions (this server path carries no details-bin):
+        // `leader-endpoint-*` = not-leader redirect, `exception: stream-deleted`
+        // = deleted stream. Both are gated to the statuses that legitimately
+        // carry them so a hostile server can't reclassify arbitrary failures
+        // (review-noted forge vector); the redirect host is validated.
+        $leaderHost = $field('leader-endpoint-host');
+        $leaderPort = $field('leader-endpoint-port');
+        $statusCarriesRedirect = \in_array($status, ['5', '9'], true); // NOT_FOUND / FAILED_PRECONDITION
+        if ($statusCarriesRedirect
+            && \is_string($leaderHost) && $leaderHost !== '' && \strlen($leaderHost) <= 253
+            && \preg_match('#[\s/\\\x00-\x1f]#', $leaderHost) !== 1
+            && \is_string($leaderPort) && \ctype_digit($leaderPort)) {
+            $port = (int) $leaderPort;
+            if ($port >= 1 && $port <= 65535) {
+                throw new NotLeaderException(
+                    $leaderHost,
+                    $port,
+                    \sprintf('%s (this node is no longer the leader; redirect to %s:%d)', $context, $leaderHost, $port),
+                );
+            }
+        }
+
+        if ($statusCarriesRedirect && \is_string($exceptionTrailer = $field('exception'))) {
+            $exceptionTrailer === 'stream-deleted' || throw new KurrentException(\sprintf('%s (unknown exception trailer "%s")', $context, \substr($exceptionTrailer, 0, 64)));
             throw new StreamDeletedException(\sprintf('%s (the stream was deleted)', $context));
         }
 
@@ -567,7 +607,9 @@ final class AmphpKurrentClient implements KurrentClientInterface
             default => null,
         };
 
-        throw new ($typed ?? KurrentException::class)(\sprintf('%s (grpc-status=%s%s)', $context, $status, $message !== null && $message !== '' ? ': ' . $message : ''));
+        // server-controlled text is capped: grpc-message is log-spoofing surface
+        $detail = $message !== null && $message !== '' ? ': ' . \substr($message, 0, 256) : '';
+        throw new ($typed ?? KurrentException::class)(\sprintf('%s (grpc-status=%s%s)', $context, $status, $detail));
     }
 
     /**

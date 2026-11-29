@@ -81,6 +81,7 @@ final class ConnectionDetails
             $port = 2113;
         }
 
+        \trim($host) !== '' || throw new KurrentException('connection target has an empty host (missing host between // and :port?)');
         $tls = true;
         foreach ($query as $key => $value) {
             if (\strcasecmp((string) $key, 'Tls') === 0) {

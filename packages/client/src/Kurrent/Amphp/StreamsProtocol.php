@@ -18,13 +18,6 @@ use Kurrent\ReadFilterKind;
 final class StreamsProtocol
 {
     /**
-     * AppendReq.Options: stream_identifier=1 (field 3 bytes stream_name);
-     * oneof expected_stream_revision: revision=2 (force) | no_stream=3 |
-     * any=4 | stream_exists=5.
-     *
-     * @param string|array{0:'revision',1:int} $mode
-     */
-    /**
      * The `expected_stream_revision` oneof body shared by Append/Delete/
      * Tombstone Options messages (identical field numbers across the three:
      * streams.proto — stream_identifier=1; revision=2|no_stream=3|any=4|
@@ -77,16 +70,19 @@ final class StreamsProtocol
     }
 
     /**
-     * DeleteReq / TombstoneReq: their Options carry the same
-     * expected_stream_revision oneof as AppendReq (streams.proto) — the
-     * requests are unary; responses are DeleteResp/TombstoneResp
-     * {position=1|no_position=2}.
+     * DeleteReq (streams.proto: `message DeleteReq { Options options = 1; }`)
+     * — Options carry the same expected_stream_revision oneof as AppendReq;
+     * the response is DeleteResp{position=1|no_position=2}.
      */
     public static function deleteReq(string $stream, string|array $mode): string
     {
         return Protobuf::msg(1, self::expectedStreamOptions($stream, $mode));
     }
 
+    /**
+     * TombstoneReq (streams.proto: `message TombstoneReq { Options options = 1; }`)
+     * — same Options shape; the response is TombstoneResp{position=1|no_position=2}.
+     */
     public static function tombstoneReq(string $stream, string|array $mode): string
     {
         return Protobuf::msg(1, self::expectedStreamOptions($stream, $mode));
@@ -104,7 +100,7 @@ final class StreamsProtocol
      * count=5 (force), no_filter=8, uuid_option=9 (structured). uuidOption is
      * **required** by current servers (26.x verifies presence).
      */
-    public static function readReq(string $stream, int $count, null|int|string $from = 'start', bool $backwards = false): string
+    public static function readReq(string $stream, int $count, null|int|string $from = 'start', bool $backwards = false, null|ReadFilter $filter = null, bool $resolveLinks = false): string
     {
         $streamOptions = Protobuf::msg(1, self::streamIdentifier($stream));
         $streamOptions .= match ($from) {
@@ -117,6 +113,8 @@ final class StreamsProtocol
             Protobuf::msg(1, $streamOptions), // stream (vs all=2)
             $count,
             $backwards,
+            $filter,
+            $resolveLinks,
         ));
     }
 
@@ -176,10 +174,11 @@ final class StreamsProtocol
         return '^(?!(?:' . $alternatives . '))';
     }
 
-    private static function readReqPayload(string $positionOption, int $count, bool $backwards = false, null|ReadFilter $filter = null): string
+    private static function readReqPayload(string $positionOption, int $count, bool $backwards = false, null|ReadFilter $filter = null, bool $resolveLinks = false): string
     {
         return $positionOption
             . Protobuf::num(3, $backwards ? 1 : 0) // (ReadReq.Options) ReadDirection read_direction=3: Backwards=1, Forwards=0 omitted
+            . Protobuf::num(4, $resolveLinks ? 1 : 0) // (ReadReq.Options) bool resolve_links=4: link-resolution flag
             . Protobuf::num(5, $count, force: true)
             . ($filter === null
                 ? Protobuf::msg(8, '')  // no_filter

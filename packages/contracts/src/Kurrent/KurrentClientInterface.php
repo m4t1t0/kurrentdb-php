@@ -59,9 +59,10 @@ interface KurrentClientInterface
      * complete draining, iteration ends normally and grpc-status has been
      * verified.
      *
-     * v0.2 note: `resolveLinks` currently yields link events as their own
-     * envelopes (no `$>`/target pairing yet); the pairing semantics arrive
-     * with link polish — link-free envelopes are contract-stable now.
+     * When `resolveLinks` is set, projected events arrive as a PAIRED
+     * envelope: `$eventId`/`$data` describe the resolved target, and the
+     * `$>` link event rides on `->link` (its own id is the persistent-
+     * subscription ack target).
      *
      * @param string $stream stream name
      * @param ReadOptions|null $readOptions `ReadOptions::stream($revision, ...)`:
@@ -75,7 +76,7 @@ interface KurrentClientInterface
     /**
      * Lazy (server-streaming) read of `$all`, optionally filtered.
      *
-     * Same v0.2 `resolveLinks` note as {@see reader()}.
+     * Pairing semantics per {@see reader()}.
      *
      * @param ReadOptions|null $readOptions `ReadOptions::all($position, ...)`:
      *        null position = start of the log
@@ -88,7 +89,14 @@ interface KurrentClientInterface
      * Delete a stream: sets its truncate-before so reads report "not found"
      * (the stream continues at the same revision when written again).
      *
-     * @throws Exception\WrongExpectedVersionException
+     * **Trap (documented deliberately):** after a delete, `currentVersion()`
+     * — which probes EVENTS — reports `NoStream` even though the revision
+     * pointer persists server-side. The aggregate-reload idiom
+     * `append($s, $e, currentVersion($s))` will therefore fail with
+     * WrongExpectedVersionException on any deleted stream; pin the expected
+     * revision explicitly (or use `Any`).
+     *
+     * @throws Exception\WrongExpectedVersionException mismatch of expected state
      * @throws Exception\StreamDeletedException tombstoned stream
      */
     public function deleteStream(string $stream, int|ExpectedStreamState $expected, ?CallOptions $options = null): void;
@@ -105,7 +113,10 @@ interface KurrentClientInterface
     /**
      * The optimistic-concurrency precondition of the stream's next append:
      * the zero-based revision of its last event, or
-     * {@see ExpectedStreamState::NoStream} when the stream does not exist.
+     * {@see ExpectedStreamState::NoStream} when the stream does not exist —
+     * **including streams whose events were all removed by deleteStream**
+     * (this method probes events; the server-side revision pointer is only
+     * observable via appends — see the trap note on {@see deleteStream}).
      *
      * @return int|ExpectedStreamState
      */
@@ -114,6 +125,11 @@ interface KurrentClientInterface
     /**
      * The current `$all` commit position (checkpoint bootstrap for
      * subscriptions).
+     *
+     * **Inclusive**: this is the last event's own commit position — resuming
+     * a subscription FROM it re-delivers that event. Return value 0 on an
+     * empty log is indistinguishable from a genuine commit position 0 (the
+     * log's first event); disambiguate with `readAllEvents` when it matters.
      */
     public function globalCommitPosition(?CallOptions $options = null): int;
 }

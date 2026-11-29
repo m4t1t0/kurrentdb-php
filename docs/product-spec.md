@@ -94,8 +94,10 @@ and `<gh-handle>/kurrentdb-client`, built around the
 - **v0.1** (amphp client): stream append + single-stream reads, **and** the
   `$all` lazy read (`readAllEvents`) landed early with the frozen interface —
   the drift was accepted 2026-11-10 because ADR-0005 freezes that method in
-  the core surface. `deleteStream`, `tombstoneStream`,
-  `globalCommitPosition` throw `UnsupportedOperationException` until v0.2.
+  the core surface. **v0.2 (2026-11-11) completed the frozen core**:
+  deleteStream, tombstoneStream, globalCommitPosition + `$all` polish
+  (server-side filters, `$>`-pairing, minimal rich-status decode for the
+  typed promise set).
 - **Contract tests** damp the surface at the frozen methods' shape only;
   wire-buffered v0.2 items (link `$>`-pairing, TLS, cluster discovery) are
   documented deferrals on their docblocks/README.

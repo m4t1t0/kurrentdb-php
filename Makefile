@@ -52,7 +52,8 @@ reset:
 ## user streams are gone.
 wipe:
 	docker compose up -d --force-recreate --renew-anon-volumes kurrentdb
-	@until [ "$$(curl -s -o /dev/null -w '%{http_code}' http://localhost:2113/health/live 2>/dev/null)" = "204" ]; do sleep 1; done
+	@timeout 60 sh -c 'until [ "$$(curl -s -o /dev/null -w "%{http_code}" http://localhost:2113/health/live 2>/dev/null)" = "204" ]; do sleep 1; done' \
+		|| (echo "kurrentdb did not become healthy on localhost:2113 within 60s" && exit 1)
 	@echo "kurrentdb recreated with an empty database"
 
 lock:

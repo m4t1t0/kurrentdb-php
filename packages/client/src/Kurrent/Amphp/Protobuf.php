@@ -81,6 +81,16 @@ final class Protobuf
         return self::tag($field, self::VARINT) . $out;
     }
 
+    /**
+     * Decode a zigzag-encoded sint64 value (proto sint* fields store the
+     * two's-complement-swapped varint). Server conflict details carry
+     * revisions as sint64.
+     */
+    public static function zigzag(int $raw): int
+    {
+        return ($raw >> 1) ^ -($raw & 1);
+    }
+
     public static function readVarint(string $buf, int &$pos): int
     {
         $result = 0;

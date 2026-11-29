@@ -9,7 +9,10 @@ services:
     platform: linux/amd64
     command: --insecure --run-projections=All --enable-atom-pub-over-http
     ports:
-      - "2113:2113"
+      # localhost-only: the harness runs --insecure (anonymous admin) — a
+      # 0.0.0.0 bind would let any LAN peer append/tombstone every stream
+      # (security-review-noted)
+      - "127.0.0.1:2113:2113"
 
   php:
     build:

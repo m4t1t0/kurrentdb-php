@@ -316,17 +316,10 @@ abstract class KurrentClientContractTestCase extends TestCase
             self::markTestSkipped('tombstoneStream lands in v0.2');
         }
 
-        // tombstoned appends must FAIL. The typed StreamDeletedException
-        // surfaces with the grpc-status-details-bin decode (the ADR-0005
-        // phase-2 deferral — this server carries the detail in the body, not
-        // in the `stream-deleted` trailer the Go convention uses); until then
-        // the frozen catch-all is the promise. Phase-2 promotes this to
-        // StreamDeletedException.
-        try {
-            $client->append($stream, [\Kurrent\EventData::json('post', [])], \Kurrent\ExpectedStreamState::Any);
-            self::fail('appending to a tombstoned stream must fail');
-        } catch (\Kurrent\Exception\KurrentException $exception) {
-            self::assertStringContainsString('deleted', $exception->getMessage());
-        }
+        // the minimal rich-status decode (round-3 gate) promotes tombstoned
+        // appends to the FROZEN typed exception — StreamTombstonedErrorDetails
+        // rides in grpc-status-details-bin
+        $this->expectException(\Kurrent\Exception\StreamDeletedException::class);
+        $client->append($stream, [\Kurrent\EventData::json('post', [])], \Kurrent\ExpectedStreamState::Any);
     }
 }
