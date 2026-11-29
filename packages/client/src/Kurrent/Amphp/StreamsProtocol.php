@@ -22,7 +22,15 @@ final class StreamsProtocol
      *
      * @param string|array{0:'revision',1:int} $mode
      */
-    public static function appendOptions(string $stream, string|array $mode): string
+    /**
+     * The `expected_stream_revision` oneof body shared by Append/Delete/
+     * Tombstone Options messages (identical field numbers across the three:
+     * streams.proto — stream_identifier=1; revision=2|no_stream=3|any=4|
+     * stream_exists=5).
+     *
+     * @param string|array{0:'revision',1:int} $mode
+     */
+    public static function expectedStreamOptions(string $stream, string|array $mode): string
     {
         $byMode = ['no_stream' => 3, 'any' => 4, 'stream_exists' => 5];
         $out = Protobuf::msg(1, self::streamIdentifier($stream));
@@ -63,7 +71,23 @@ final class StreamsProtocol
     /** AppendReq{content: options} (Append RPC first frame). */
     public static function appendReqOptions(string $stream, string|array $mode): string
     {
-        return Protobuf::msg(1, self::appendOptions($stream, $mode));
+        return Protobuf::msg(1, self::expectedStreamOptions($stream, $mode));
+    }
+
+    /**
+     * DeleteReq / TombstoneReq: their Options carry the same
+     * expected_stream_revision oneof as AppendReq (streams.proto) — the
+     * requests are unary; responses are DeleteResp/TombstoneResp
+     * {position=1|no_position=2}.
+     */
+    public static function deleteReq(string $stream, string|array $mode): string
+    {
+        return Protobuf::msg(1, self::expectedStreamOptions($stream, $mode));
+    }
+
+    public static function tombstoneReq(string $stream, string|array $mode): string
+    {
+        return Protobuf::msg(1, self::expectedStreamOptions($stream, $mode));
     }
 
     /** AppendReq{content: proposed_message} (Append RPC event frame) — field 2, not field 1. */

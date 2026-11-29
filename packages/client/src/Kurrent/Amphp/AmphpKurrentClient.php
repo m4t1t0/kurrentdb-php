@@ -148,12 +148,24 @@ final class AmphpKurrentClient implements KurrentClientInterface
 
     public function deleteStream(string $stream, int|ExpectedStreamState $expected, ?CallOptions $options = null): void
     {
-        throw new UnsupportedOperationException('deleteStream lands in v0.2 (frozen interface, implementation fills in)');
+        $this->sync(function () use ($stream, $expected, $options): void {
+            $context = \sprintf('delete "%s"', $stream);
+            $response = $this->grpc(self::path('Streams', 'Delete'), [
+                Protobuf::grpcFrame(StreamsProtocol::deleteReq($stream, self::appendMode($expected))),
+            ], $options, requiresLeader: true);
+            $this->discardBody($response, $context);
+        });
     }
 
     public function tombstoneStream(string $stream, int|ExpectedStreamState $expected, ?CallOptions $options = null): void
     {
-        throw new UnsupportedOperationException('tombstoneStream lands in v0.2 (frozen interface, implementation fills in)');
+        $this->sync(function () use ($stream, $expected, $options): void {
+            $context = \sprintf('tombstone "%s"', $stream);
+            $response = $this->grpc(self::path('Streams', 'Tombstone'), [
+                Protobuf::grpcFrame(StreamsProtocol::tombstoneReq($stream, self::appendMode($expected))),
+            ], $options, requiresLeader: true);
+            $this->discardBody($response, $context);
+        });
     }
 
     public function currentVersion(string $stream, ?CallOptions $options = null): int|ExpectedStreamState
@@ -195,7 +207,34 @@ final class AmphpKurrentClient implements KurrentClientInterface
 
     public function globalCommitPosition(?CallOptions $options = null): int
     {
-        throw new UnsupportedOperationException('globalCommitPosition lands in v0.2');
+        $result = null;
+        $this->sync(function () use (&$result, $options): void {
+            $response = $this->grpc(self::path('Streams', 'Read'), [
+                Protobuf::grpcFrame(StreamsProtocol::readAllReq('end', 1, backwards: true)),
+            ], $options);
+            $outcome = null;
+            $found = false;
+            try {
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                    $parsed = StreamsProtocol::parseReadResponse($frame);
+                    if (($parsed['type'] ?? null) === 'event') {
+                        // the `$all` tail's commit position (ReadResp.ReadEvent
+                        // field 3; RecordedEvent field 5 echoes it)
+                        $outcome = (int) ($parsed['commit_position'] ?? $parsed['event']['commit_position'] ?? 0);
+                        $found = true;
+                    }
+                }
+            } finally {
+                $response->getBody()->close();
+            }
+            $this->assertCompleted($response, 'read `$all` tail');
+            // an empty log has no commit positions: the next append starts at 0
+            $result = $found ? $outcome : 0;
+        });
+
+        \is_int($result) || throw new KurrentException('globalCommitPosition finished without an outcome');
+
+        return $result;
     }
 
     // --- read plumbing ------------------------------------------------------
@@ -269,11 +308,16 @@ final class AmphpKurrentClient implements KurrentClientInterface
                     $buffer = \substr($buffer, 5 + $len);
 
                     $parsed = StreamsProtocol::parseReadResponse($payload);
-                    $resolvedEvent = match ($parsed['type']) {
-                        'event' => $this->resolvedEvent($parsed['event']),
-                        'stream_not_found' => throw new KurrentException('stream not found'),
-                        default => null,
-                    };
+                    if (($parsed['type'] ?? null) === 'stream_not_found') {
+                        // deleted/truncated-before streams read as EMPTY (the
+                        // contract's truncate-before semantics; StreamNotFound
+                        // is deliberately outside the frozen typed set) — the
+                        // remaining frames are drained and trailers verified,
+                        // yielding nothing
+                        $empty = true;
+                        continue;
+                    }
+                    $resolvedEvent = $parsed['type'] === 'event' ? $this->resolvedEvent($parsed['event']) : null;
                     if ($resolvedEvent !== null && self::passesFilter($resolvedEvent, $filter)) {
                         yield $resolvedEvent;
                     }
@@ -443,6 +487,20 @@ final class AmphpKurrentClient implements KurrentClientInterface
         while (null !== $chunk = $body->read()) {
             yield $chunk;
         }
+    }
+
+    /** Drain a unary response body, close it, and verify the trailers. */
+    private function discardBody(object $response, string $context): void
+    {
+        try {
+            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                // DeleteResp/TombstoneResp position data is contract-void; the
+                // frame's presence plus the trailers are the outcome here
+            }
+        } finally {
+            $response->getBody()->close();
+        }
+        $this->assertCompleted($response, $context);
     }
 
     private function firstFrame(object $response, string $context): string

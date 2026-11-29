@@ -226,4 +226,70 @@ abstract class KurrentClientContractTestCase extends TestCase
 
         self::assertSame(["ea@$streamA", "eb@$streamB"], $types, '`$all` read order is log order');
     }
+
+    public function testGlobalCommitPositionMatchesTheLastAppend(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        $commitPosition = $client->append($stream, [\Kurrent\EventData::json('g1', [])], ExpectedStreamState::NoStream);
+
+        try {
+            $tail = $client->globalCommitPosition();
+        } catch (\Kurrent\Exception\UnsupportedOperationException $exception) {
+            self::markTestSkipped('globalCommitPosition lands in v0.2');
+        }
+
+        // behavior assertion, not a tautology: the log tail is exactly where
+        // the last append landed (no concurrent writers in the suite)
+        self::assertSame($commitPosition, $tail);
+    }
+
+    public function testDeleteStreamHidesEventsButKeepsRevisionContinuity(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        $client->append($stream, [\Kurrent\EventData::json('d1', []), \Kurrent\EventData::json('d2', [])], ExpectedStreamState::NoStream);
+
+        try {
+            $client->deleteStream($stream, ExpectedStreamState::StreamExists);
+        } catch (\Kurrent\Exception\UnsupportedOperationException $exception) {
+            self::markTestSkipped('deleteStream lands in v0.2');
+        }
+
+        // truncate-before semantics: reads report not-found (empty), and
+        // currentVersion — which probes EVENTS — also reads NoStream. The
+        // revision pointer is remembered by the SERVER though: the next
+        // append pins to it via expected revision.
+        self::assertSame([], $client->readAll($stream));
+        self::assertSame(ExpectedStreamState::NoStream, $client->currentVersion($stream));
+        $client->append($stream, [\Kurrent\EventData::json('after', [])], 1);
+        self::assertSame(['after'], \array_map(static fn ($e) => $e->eventType, $client->readAll($stream)));
+        self::assertSame(2, $client->currentVersion($stream));
+    }
+
+    public function testTombstoneStreamBlocksAllFurtherAppends(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        $client->append($stream, [\Kurrent\EventData::json('t1', [])], ExpectedStreamState::NoStream);
+
+        try {
+            $client->tombstoneStream($stream, ExpectedStreamState::StreamExists);
+        } catch (\Kurrent\Exception\UnsupportedOperationException $exception) {
+            self::markTestSkipped('tombstoneStream lands in v0.2');
+        }
+
+        // tombstoned appends must FAIL. The typed StreamDeletedException
+        // surfaces with the grpc-status-details-bin decode (the ADR-0005
+        // phase-2 deferral — this server carries the detail in the body, not
+        // in the `stream-deleted` trailer the Go convention uses); until then
+        // the frozen catch-all is the promise. Phase-2 promotes this to
+        // StreamDeletedException.
+        try {
+            $client->append($stream, [\Kurrent\EventData::json('post', [])], \Kurrent\ExpectedStreamState::Any);
+            self::fail('appending to a tombstoned stream must fail');
+        } catch (\Kurrent\Exception\KurrentException $exception) {
+            self::assertStringContainsString('deleted', $exception->getMessage());
+        }
+    }
 }
