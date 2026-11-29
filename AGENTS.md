@@ -27,6 +27,7 @@ Key architecture decision (2026-11-05): pure PHP on **amphp** (async HTTP/2 clie
 | `.opencode/skills/acceptance-test-first/` | The ATDD process: contract suite first, red→green, capability-skip rules, harness usage. |
 | `.opencode/skills/wire-debug/` | The gRPC wire debugging method: netdump tap + h2dump rendering + Go-client byte diff. |
 | `.opencode/skills/port-spike/` | Promoting validated spike code into `packages/client`; spike-vs-packages split; stub-replacement plan. |
+| `.opencode/skills/diagnosing-bugs/` | The diagnosis loop for hard bugs: Phase-1 feedback loop → minimise → hypotheses → instrument → fix+regression-test (repo-adapted: wire-debug as the loop builder, contract suite as the regression seam). |
 | `CODING_STANDARDS.md` | Repo coding standards — the Standards-axis input for code-review; process rules live here and in skills, not in agent memory. |
 | `PROMPT.md` | Transient workspace file: paste the plan/design context for the next grill-with-docs session here before invoking it. |
 | `docs/` | Permanent grill-session outputs: ADRs (`adr/`), product spec, Python-client API mapping note. |
