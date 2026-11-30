@@ -37,15 +37,13 @@ final class StreamsProtocolWireTest extends TestCase
         self::assertStringNotContainsString('4200', $hex, 'no_filter must be ABSENT when a filter is set');
     }
 
-    public function testReadAllReqCarriesServerSideIncludeFilterAsNegativeLookahead(): void
+    public function testReadAllReqCarriesServerSideIncludeFilterAsPrefixList(): void
     {
-        // include 'contract-': the server filter INCLUDES matches, so the
-        // include direction is expressed as a negative-lookahead REGEX
+        // include 'contract-': the server filter INCLUDES matches — the
+        // include direction maps 1:1 to the prefix list (no regex needed)
         $filter = new ReadFilter(ReadFilterKind::StreamName, ['contract-'], include: true);
         $hex = \bin2hex(StreamsProtocol::readAllReq('start', 10, filter: $filter));
 
-        // regex "^(?!(?:contract-))" = 5e 28 3f 21 28 3f 3a 63 ... 29 29
-        // include direction = the prefix list (server includes matches 1:1)
         self::assertStringContainsString('3a11', $hex, 'FilterOptions (field 7) must be present');
         self::assertStringContainsString('0a0b1209', $hex, 'Expression{prefix "contract-"} must ride the streamIdentifier member');
         self::assertStringContainsString('636f6e74726163742d', $hex, 'the prefix bytes must be encoded verbatim');

@@ -99,7 +99,7 @@ and `<gh-handle>/kurrentdb-client`, built around the
   (server-side filters, `$>`-pairing, minimal rich-status decode for the
   typed promise set).
 - **Contract tests** damp the surface at the frozen methods' shape only;
-  wire-buffered v0.2 items (link `$>`-pairing, TLS, cluster discovery) are
+  wire-buffered v0.2 items (TLS, cluster discovery) are
   documented deferrals on their docblocks/README.
 - **v0.2 (pre-v1.0)**: `$all` read polish (filters wiring, links, resolve)
   + delete/tombstone/globalCommitPosition.

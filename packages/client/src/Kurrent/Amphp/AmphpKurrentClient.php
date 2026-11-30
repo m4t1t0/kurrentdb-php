@@ -281,35 +281,13 @@ final class AmphpKurrentClient implements KurrentClientInterface
     private function streamFrames(object $response, ?ReadFilter $filter = null): \Generator
     {
         try {
-            $buffer = '';
-            $done = false;
-            while (!$done) {
-                $chunk = null;
-                $this->sync(function () use (&$chunk, &$done, $response): void {
-                    try {
-                        $chunk = $response->getBody()->read();
-                        $done = $chunk === null;
-                    } catch (TimeoutException $error) {
-                        throw new DeadlineExceededException($error->getMessage(), previous: $error);
-                    } catch (\Amp\Http\Client\HttpException $error) {
-                        throw new ServiceUnavailableException($error->getMessage(), previous: $error);
-                    }
-                    // anything else (incl. Revolt parse/runtime errors) surfaces
-                    // unchanged: those are code bugs, not transport outcomes
-                });
-                if ($chunk === null) {
-                    continue;
-                }
-
-                $buffer .= $chunk;
-                while (\strlen($buffer) >= 5) {
-                    $len = \unpack('N', \substr($buffer, 1, 4))[1];
-                    if (\strlen($buffer) < 5 + $len) {
-                        break; // wait for the next chunk
-                    }
-                    $payload = \substr($buffer, 5, $len);
-                    $buffer = \substr($buffer, 5 + $len);
-
+            // ONE framer (Protobuf::grpcFrames — the 17 MiB cap lives there
+            // and ONLY there; the round-4 hoist left this path with a
+            // duplicated inline loop and no cap — round-5 gate CRITICAL).
+            // Each resumption drives transport reads through a fresh Revolt
+            // suspension: lazy + cancellable.
+            try {
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $payload) {
                     $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
                     if (($parsed['type'] ?? null) === 'stream_not_found') {
                         // deleted/truncated-before streams read as EMPTY (the
@@ -326,9 +304,11 @@ final class AmphpKurrentClient implements KurrentClientInterface
                         yield $resolvedEvent;
                     }
                 }
+            } catch (TimeoutException $error) {
+                throw new DeadlineExceededException($error->getMessage(), previous: $error);
+            } catch (\Amp\Http\Client\HttpException $error) {
+                throw new ServiceUnavailableException($error->getMessage(), previous: $error);
             }
-
-            $buffer === '' || throw new KurrentException('stream ended with a truncated gRPC frame (first 64 bytes): ' . \substr(\bin2hex($buffer), 0, 128));
             $this->assertCompleted($response, 'read');
         } finally {
             $response->getBody()->close();

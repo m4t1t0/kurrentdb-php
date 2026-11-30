@@ -17,8 +17,8 @@ alternate implementations never face a BC break from later additions:
 - `readAllEvents(?ReadOptions $readOptions = null, ?CallOptions $options = null): Generator<ResolvedEvent>`
   — lazy `$all`; the enum-shaped `ReadFilter` VO applies here (one filter
   axis at a time, explicit — no default filter excluding `$`-events,
-  unlike the Python reference). Applied client-side in v0.1; server-side
-  filter wiring is v0.2 polish.
+  unlike the Python reference). Filters are SERVER-side since v0.2
+  (the wire filter INCLUDES matching events).
 - `deleteStream` / `tombstoneStream` (same `int|ExpectedStreamState` guard).
 - `currentVersion(string $stream, ?CallOptions $options = null): int|ExpectedStreamState`,
   `globalCommitPosition(?CallOptions $options = null): int` (checkpoint bootstrap).

@@ -105,12 +105,20 @@ final class RichStatusDecoder
      * NotLeaderNodeErrorDetails: current_leader=1 →
      * NodeInfo{host=1 (string), port=2 (int32), node_id=3 (optional string)}.
      */
-    private static function notLeader(string $payload, string $context): \Throwable
+    private static function notLeader(string $payload, string $context): ?\Throwable
     {
+        // redirect-target validation parity with the trailer path (round-5
+        // gate: the round-4 "parity" claim never actually landed): host/port
+        // are server-controlled data — unvalidated values fall through to the
+        // generic mapping instead of being exported as a routable address
         $leader = Protobuf::field(Protobuf::fields($payload), 1);
         $node = Protobuf::fields(\is_string($leader) ? $leader : '');
         $host = (string) (Protobuf::field($node, 1) ?? '');
         $port = (int) (Protobuf::field($node, 2) ?? 0);
+        if ($host === '' || \strlen($host) > 253 || \preg_match('#[\s/\\\x00-\x1f]#', $host) === 1
+            || $port < 1 || $port > 65535) {
+            return null;
+        }
 
         return new NotLeaderException(
             $host,
