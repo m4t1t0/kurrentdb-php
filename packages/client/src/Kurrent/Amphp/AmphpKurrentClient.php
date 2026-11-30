@@ -54,22 +54,24 @@ final class AmphpKurrentClient implements KurrentClientInterface
 
     public function append(string $stream, iterable $events, int|ExpectedStreamState $expected, ?CallOptions $options = null): int
     {
-        $frames = [Protobuf::grpcFrame(StreamsProtocol::appendReqOptions($stream, self::appendMode($expected)))];
+        $wireEvents = [];
         $eventCount = 0;
         foreach ($events as $event) {
             $event instanceof EventData || throw new \InvalidArgumentException('append expects EventData items');
-            $frames[] = Protobuf::grpcFrame(StreamsProtocol::appendReqMessage(
-                $event->eventId,
-                $event->data,
-                $event->type,
-                $event->contentType,
-                $event->metadata,
-            ));
+            $wireEvents[] = [
+                'uuid' => $event->eventId,
+                'data' => $event->data,
+                'type' => $event->type,
+                'contentType' => $event->contentType,
+                'metadata' => $event->metadata,
+            ];
             $eventCount++;
         }
         if ($eventCount === 0) {
             throw new \InvalidArgumentException('append requires at least one event (the wire shape has no zero-event call)');
         }
+
+        $frames = StreamsProtocol::appendFrames($stream, self::appendMode($expected), $wireEvents);
 
         $commitPosition = null;
         $this->sync(function () use (&$commitPosition, $stream, $frames, $options): void {

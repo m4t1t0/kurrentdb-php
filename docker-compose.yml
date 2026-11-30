@@ -1,8 +1,5 @@
 services:
   kurrentdb:
-    # supply-chain pinned BY DIGEST (floating tags can be re-pointed);
-    # defaults to the image verified in the spike. CI overrides
-    # KURRENTDB_IMAGE per matrix lane (latest vs previous LTS).
     image: ${KURRENTDB_IMAGE:-kurrentplatform/kurrentdb@sha256:3be282a8ecab408c73a656acb634e85edfb72e5b0355781aaee94192f168666d}
     # stable KurrentDB images are amd64-only; Apple Silicon runs them emulated,
     # which also matches GitHub Actions' amd64 runners (platform parity)
@@ -24,3 +21,9 @@ services:
       - .:/repo
     depends_on:
       - kurrentdb
+
+  protoc:
+    profiles: [protoc]
+    build: tools/protoc
+    volumes:
+      - .:/gen

@@ -6,11 +6,14 @@
     "require": {
         "php": "^8.4 || ^8.5",
         "amphp/http-client": "^5.0",
+        "google/protobuf": "^4.33",
         "m4t1t0/kurrentdb-contracts": "^1.0"
     },
     "autoload": {
         "psr-4": {
-            "Kurrent\\": "src/Kurrent/"
+            "Kurrent\\": "src/Kurrent/",
+            "Event_store\\": "src/Kurrent/Db/Generated/Event_store/",
+            "GPBMetadata\\Kurrentdb\\": "src/Kurrent/Db/Generated/GPBMetadata/Kurrentdb/"
         }
     },
     "config": {

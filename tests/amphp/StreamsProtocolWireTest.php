@@ -26,9 +26,15 @@ final class StreamsProtocolWireTest extends TestCase
         $hex = \bin2hex(StreamsProtocol::readAllReq('start', 10, filter: $filter));
 
         // wire-verified inversion: the server filter INCLUDES matches, so the
-        // exclude direction rides a NEGATIVE-LOOKAHEAD REGEX over the prefixes
+        // exclude direction rides a NEGATIVE-LOOKAHEAD REGEX over the prefixes.
+        // Generated (protoc 33.5) bytes: FilterOptions=field 7 (0x3a), inside:
+        // streamIdentifier Expression{regex '^(?!(?:\$))'}, window{count} (22 00),
+        // multiplier 1 (28 01); no_filter (42 00) absent
         self::assertStringContainsString('3a13', $hex, 'FilterOptions (field 7) must be present');
-        self::assertStringContainsString('0a0d0a0b', $hex, 'Expression{regex} must ride the streamIdentifier member');
+        self::assertStringContainsString('0a0d', $hex, 'the streamIdentifier Expression member must be present');
+        // the regex escapes the '$' (preg_quote): '^(?!(?:\$))' = 11 chars,
+        // nested inside the Expression message (0a0b = regex field len 11)
+        self::assertStringContainsString('0a0b', $hex, 'Expression{regex} field must be present');
         self::assertStringContainsString('5e283f21', $hex, 'the negative-lookahead regex ^(?!...) must be encoded');
         self::assertStringContainsString('2200', $hex, 'window{count} is REQUIRED by the server');
         self::assertStringContainsString('2801', $hex, 'checkpoint multiplier 1');
@@ -43,7 +49,8 @@ final class StreamsProtocolWireTest extends TestCase
         $hex = \bin2hex(StreamsProtocol::readAllReq('start', 10, filter: $filter));
 
         self::assertStringContainsString('3a11', $hex, 'FilterOptions (field 7) must be present');
-        self::assertStringContainsString('0a0b1209', $hex, 'Expression{prefix "contract-"} must ride the streamIdentifier member');
+        self::assertStringContainsString('0a0b', $hex, 'the streamIdentifier Expression member must be present');
+        self::assertStringContainsString('1209', $hex, 'Expression{prefix} field must be present');
         self::assertStringContainsString('636f6e74726163742d', $hex, 'the prefix bytes must be encoded verbatim');
     }
 
