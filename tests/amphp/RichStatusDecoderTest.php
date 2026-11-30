@@ -89,11 +89,48 @@ final class RichStatusDecoderTest extends TestCase
             Protobuf::msg(1, $nodeInfo),
         );
 
-        $exception = RichStatusDecoder::toException($trailers, 'append to "orders-42"');
+        $exception = RichStatusDecoder::toException($trailers, 'append to "orders-42"', null, '5');
 
         self::assertInstanceOf(NotLeaderException::class, $exception);
         self::assertSame('node-2.internal', $exception->leaderHost);
         self::assertSame(2113, $exception->leaderPort);
+    }
+
+    public function testInvalidRedirectHostsFallThrough(): void
+    {
+        // round-6 gate: the redirect validation is plain char-code checks —
+        // these payloads must NOT export a NotLeaderException (fall through
+        // to the generic mapping); mutation-verified: making safeRedirectHost
+        // unconditional fails this test
+        foreach ([
+            '',                    // empty host
+            \str_repeat('a', 300), // over-long
+            'a b',                 // whitespace
+            "evil\x01example",     // control char
+            'user@evil.example',   // userinfo smuggling
+        ] as $host) {
+            $nodeInfo = Protobuf::bytes(1, $host) . Protobuf::num(2, 2113, force: true);
+            $trailers = self::statusWithDetail(
+                'type.googleapis.com/kurrent.rpc.errors.NotLeaderNodeErrorDetails',
+                Protobuf::msg(1, $nodeInfo),
+            );
+            self::assertNull(RichStatusDecoder::toException($trailers, 'x', null, '9'), "host $host must not export a redirect");
+        }
+    }
+
+    public function testNotLeaderMappingIsStatusGated(): void
+    {
+        // parity with the trailer path: the redirect classification fires on
+        // 5/9 only — any other status with the same detail falls through
+        $nodeInfo = Protobuf::bytes(1, 'node-2.internal') . Protobuf::num(2, 2113, force: true);
+        $trailers = self::statusWithDetail(
+            'type.googleapis.com/kurrent.rpc.errors.NotLeaderNodeErrorDetails',
+            Protobuf::msg(1, $nodeInfo),
+        );
+        self::assertNull(RichStatusDecoder::toException($trailers, 'x', null, '13'));
+        self::assertNull(RichStatusDecoder::toException($trailers, 'x', null, '2'));
+        self::assertNull(RichStatusDecoder::toException($trailers, 'x', null, null));
+        self::assertInstanceOf(NotLeaderException::class, RichStatusDecoder::toException($trailers, 'x', null, '5'));
     }
 
     public function testUnknownOrMissingDetailsFallThrough(): void

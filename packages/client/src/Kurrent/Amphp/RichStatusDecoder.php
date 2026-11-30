@@ -32,7 +32,7 @@ final class RichStatusDecoder
 {
     private const DETAILS_TRAILER = 'grpc-status-details-bin';
 
-    public static function toException(Trailers $trailers, string $context, ?string $headerBin = null): ?\Throwable
+    public static function toException(Trailers $trailers, string $context, ?string $headerBin = null, ?string $status = null): ?\Throwable
     {
         // the details-bin may ride the response HEADERS or the trailers
         // (Kestrel merges trailers-only failures into the headers)
@@ -61,8 +61,12 @@ final class RichStatusDecoder
                 // kurrentdb.protocol.v2.streams.errors (v2/streams/errors.proto)
                 'StreamRevisionConflictErrorDetails' => self::wrongExpectedVersion($payload, $context),
                 'StreamTombstonedErrorDetails', 'StreamDeletedErrorDetails' => self::streamDeleted($payload, $context),
-                // kurrent.rpc (v2/errors.proto)
-                'NotLeaderNodeErrorDetails' => self::notLeader($payload, $context),
+                // kurrent.rpc (v2/errors.proto) — the redirect classification
+                // is STATUS-GATED (5/9 only): parity with the trailer path, so
+                // a hostile server can't reclassify arbitrary failures (round-6)
+                'NotLeaderNodeErrorDetails' => \in_array($status ?? '', ['5', '9'], true)
+                    ? self::notLeader($payload, $context)
+                    : null,
                 default => null,
             };
             if ($mapped !== null) {
@@ -115,8 +119,7 @@ final class RichStatusDecoder
         $node = Protobuf::fields(\is_string($leader) ? $leader : '');
         $host = (string) (Protobuf::field($node, 1) ?? '');
         $port = (int) (Protobuf::field($node, 2) ?? 0);
-        if ($host === '' || \strlen($host) > 253 || \preg_match('#[\s/\\\x00-\x1f]#', $host) === 1
-            || $port < 1 || $port > 65535) {
+        if (!self::safeRedirectHost($host) || $port < 1 || $port > 65535) {
             return null;
         }
 
@@ -125,6 +128,33 @@ final class RichStatusDecoder
             $port,
             \sprintf('%s (this node is not the leader; the cluster leader is %s:%d)', $context, $host, $port),
         );
+    }
+
+    /**
+     * Redirect-target validation WITHOUT regex (round-6: the PCRE class
+     * `\x00-\x1f` mis-escaped into an x→NUL range and never compiled —
+     * the "validation" silently accepted hostile hosts). Plain char-code
+     * checks: no controls, no DEL, no C1, no whitespace, no /, no : (authority
+     * smuggling), no @/?/# (userinfo/query/fragment injection into a rebuilt
+     * authority), length-capped. Pure predicate: false = fall through to the
+     * generic mapping, never export the host.
+     */
+    private static function safeRedirectHost(string $host): bool
+    {
+        if ($host === '' || \strlen($host) > 253) {
+            return false;
+        }
+        for ($i = 0; $i < \strlen($host); $i++) {
+            $code = \ord($host[$i]);
+            if ($code <= 0x20 || $code === 0x7f || ($code >= 0x80 && $code < 0xa0) || $code >= 0xff) {
+                return false;
+            }
+            if (\in_array($host[$i], ['/', '\\', ':', '@', '?', '#'], true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @return null|int|string int revision, symbolic sentinel string, or null when absent */

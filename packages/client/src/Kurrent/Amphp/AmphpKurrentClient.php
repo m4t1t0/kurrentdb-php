@@ -543,10 +543,10 @@ final class AmphpKurrentClient implements KurrentClientInterface
 
         // rich-status decode first: typed details outrank the trailer strings
         // (grpc-status-details-bin is the server's canonical error channel —
-        // the decoder reads the details-bin from both header sets and
-        // validates its own redirect payloads, same bar as the legacy
+        // read from both header sets; the decoder validates its own redirect
+        // payloads AND is status-gated to 5/9 — same bar as the legacy
         // trailer path below)
-        $rich = RichStatusDecoder::toException($trailers, $context, $response->getHeader('grpc-status-details-bin'));
+        $rich = RichStatusDecoder::toException($trailers, $context, $response->getHeader('grpc-status-details-bin'), $status);
         if ($rich !== null) {
             throw $rich;
         }
@@ -560,8 +560,7 @@ final class AmphpKurrentClient implements KurrentClientInterface
         $leaderPort = $field('leader-endpoint-port');
         $statusCarriesRedirect = \in_array($status, ['5', '9'], true); // NOT_FOUND / FAILED_PRECONDITION
         if ($statusCarriesRedirect
-            && \is_string($leaderHost) && $leaderHost !== '' && \strlen($leaderHost) <= 253
-            && \preg_match('#[\s/\\\x00-\x1f]#', $leaderHost) !== 1
+            && \is_string($leaderHost) && RichStatusDecoder::safeRedirectHost($leaderHost)
             && \is_string($leaderPort) && \ctype_digit($leaderPort)) {
             $port = (int) $leaderPort;
             if ($port >= 1 && $port <= 65535) {

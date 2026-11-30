@@ -18,8 +18,6 @@ use PHPUnit\Framework\TestCase;
  */
 final class StreamsProtocolWireTest extends TestCase
 {
-    private const ALL_OPTIONS = '0a1e'; // ReadReq.field1 len 30 (AllOptions variant) — prefix asserted loosely
-
     public function testReadAllReqCarriesServerSideExcludeFilter(): void
     {
         // exclude '$' on the StreamName axis: FilterOptions (field 7) =
@@ -63,18 +61,29 @@ final class StreamsProtocolWireTest extends TestCase
 
     public function testMalformedVarintLengthIsRejectedNotLooped(): void
     {
-        // a hostile 10-byte varint length with bit 63 set decodes negative —
-        // the old code looped astronomically (round-4 gate); now: typed reject
-        $buffer = "\x00" . \pack('N', 5) . "\x0a" . "\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f" . 'junk';
+        // a hostile 10-byte varint LENGTH with bit 63 set decodes negative —
+        // the unguarded code looped astronomically (round-4 gate). The field
+        // is COMPLETE (tag 0x0a + the 10-byte varint): the malformed-size
+        // guard in fields() is what must fire — round-6 proved the earlier
+        // version died on truncated-varint first and assertTrue(true) passed
+        // either way (an unfalsifiable test)
+        $malformedField = "\x0a" . "\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f" . 'payload';
         try {
-            foreach (Protobuf::grpcFrames([$buffer]) as $frame) {
-                Protobuf::fields($frame);
-                self::fail('malformed varint length must throw');
-            }
-            self::fail('expected a KurrentException from the framing layer');
+            Protobuf::fields($malformedField);
+            self::fail('a negative length varint must throw');
         } catch (\Kurrent\Exception\KurrentException $exception) {
-            // either the frame-size cap or the malformed-size guard caught it
-            self::assertTrue(true);
+            self::assertStringContainsString('malformed length-delimited field size', $exception->getMessage());
         }
+    }
+
+    public function testReadReqCarriesResolveLinksToo(): void
+    {
+        // round-5 pin: only readAllReq was pinned; single-stream reads must
+        // encode resolve_links (field 4) just the same
+        $hex = \bin2hex(StreamsProtocol::readReq('orders-42', 10, resolveLinks: true));
+        self::assertStringContainsString('2001', $hex, 'resolve_links (Options field 4) = true must be encoded on single-stream reads');
+
+        $hexOff = \bin2hex(StreamsProtocol::readReq('orders-42', 10));
+        self::assertStringNotContainsString('2001', $hexOff, 'resolve_links=false stays omitted');
     }
 }
