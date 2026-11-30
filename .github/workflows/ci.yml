@@ -1,4 +1,4 @@
-# Continuous integration for kurrentdb-php-client.
+# Continuous integration for kurrentdb-php.
 #
 # Matrix: PHP 8.4/8.5 × KurrentDB latest/previous-LTS — matching the
 # supported runtime floors (product spec) and the wire-validated server

@@ -52,8 +52,9 @@ reset:
 ## user streams are gone.
 wipe:
 	docker compose up -d --force-recreate --renew-anon-volumes kurrentdb
-	@timeout 60 sh -c 'until [ "$$(curl -s -o /dev/null -w "%{http_code}" http://localhost:2113/health/live 2>/dev/null)" = "204" ]; do sleep 1; done' \
-		|| (echo "kurrentdb did not become healthy on localhost:2113 within 60s" && exit 1)
+	@ok=0; for i in $$(seq 1 60); do \
+		[ "$$(curl -s -o /dev/null -w "%{http_code}" http://localhost:2113/health/live 2>/dev/null)" = "204" ] && ok=1 && break; sleep 1; done; \
+	[ "$$ok" = "1" ] || (echo "kurrentdb did not become healthy on localhost:2113 within 60s" && exit 1)
 	@echo "kurrentdb recreated with an empty database"
 
 lock:
@@ -69,7 +70,7 @@ tap:
 	docker rm -f netdump >/dev/null 2>&1; \
 	docker run -d --name netdump --network $$net \
 	  -v "$$PWD/spike/dump":/dump -v "$$PWD/spike/netdump":/app \
-	  golang:1.25-alpine /app/netdump
+	  golang@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 /app/netdump
 
 tap-test: tap
 	docker compose exec -T -e KURRENTDB_URI=kurrentdb://netdump:2114?Tls=false php vendor/bin/phpunit

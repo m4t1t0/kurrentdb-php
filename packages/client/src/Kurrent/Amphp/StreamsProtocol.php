@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kurrent\Amphp;
 
 use Kurrent\Exception\WrongExpectedVersionException;
+use Kurrent\Exception\KurrentException;
 use Kurrent\ReadFilter;
 use Kurrent\ReadFilterKind;
 
@@ -129,7 +130,7 @@ final class StreamsProtocol
      *
      * @param string|array{0:int,1:int}|null $from 'start'|'end'|Position pair
      */
-    public static function readAllReq(string|array|null $from = 'start', int $count = 100, bool $backwards = false, null|ReadFilter $filter = null): string
+    public static function readAllReq(string|array|null $from = 'start', int $count = 100, bool $backwards = false, null|ReadFilter $filter = null, bool $resolveLinks = false): string
     {
         $allOptions = match (true) {
             $from === null || $from === 'start' => Protobuf::msg(2, ''),
@@ -137,7 +138,7 @@ final class StreamsProtocol
             default => Protobuf::msg(1, Protobuf::num(1, $from[0], force: true) . Protobuf::num(2, $from[1], force: true)),
         };
 
-        return Protobuf::msg(1, self::readReqPayload(Protobuf::msg(2, $allOptions), $count, $backwards, $filter));
+        return Protobuf::msg(1, self::readReqPayload(Protobuf::msg(2, $allOptions), $count, $backwards, $filter, $resolveLinks));
     }
 
     /**
@@ -199,7 +200,7 @@ final class StreamsProtocol
             $out['result'] ??= match ($field) {
                 1 => 'success',
                 2 => 'wrong_expected_version',
-                default => throw new \RuntimeException("unexpected AppendResp field $field"),
+                default => throw new KurrentException("unexpected AppendResp field $field"),
             };
             if ($out['result'] === 'success' && $field === 1) {
                 foreach (Protobuf::fields($value) as [$f, , $v]) {
@@ -349,7 +350,7 @@ final class StreamsProtocol
             return $string;
         }
 
-        throw new \RuntimeException('UUID with neither structured (1) nor string (2) form');
+        throw new KurrentException('UUID with neither structured (1) nor string (2) form');
     }
 
     /**

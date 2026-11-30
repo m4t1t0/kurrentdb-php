@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kurrent\Amphp;
 
+use Kurrent\Exception\KurrentException;
+
 /**
  * Protobuf wire encoding for the KurrentDB gRPC protocol — varint plus
  * length-delimited (everything the Streams API uses). Battle-tested in the
@@ -98,7 +100,7 @@ final class Protobuf
         $len = \strlen($buf);
         while (true) {
             if ($pos >= $len) {
-                throw new \RuntimeException('truncated varint');
+                throw new KurrentException('truncated varint');
             }
             $byte = \ord($buf[$pos++]);
             $result |= ($byte & 0x7f) << $shift;
@@ -107,7 +109,7 @@ final class Protobuf
             }
             $shift += 7;
             if ($shift >= 70) {
-                throw new \RuntimeException('varint too long');
+                throw new KurrentException('varint too long');
             }
         }
     }
@@ -122,6 +124,7 @@ final class Protobuf
         $pos = 0;
         $fields = [];
         $len = \strlen($buf);
+        $maxFieldSize = 17 * 1024 * 1024;
         while ($pos < $len) {
             $key = self::readVarint($buf, $pos);
             $field = $key >> 3;
@@ -132,8 +135,12 @@ final class Protobuf
                     break;
                 case self::LEN:
                     $size = self::readVarint($buf, $pos);
+                    // a hostile 10-byte varint can yield a negative int64
+                    // (bit 63 set) — without this guard `$pos += $size` runs
+                    // away astronomically inside the loop (review-noted hang)
+                    $size >= 0 && $size <= $maxFieldSize || throw new KurrentException(\sprintf('malformed length-delimited field size %d', $size));
                     if ($pos + $size > $len) {
-                        throw new \RuntimeException('truncated length-delimited field');
+                        throw new KurrentException('truncated length-delimited field');
                     }
                     $fields[] = [$field, $wire, \substr($buf, $pos, $size)];
                     $pos += $size;
@@ -147,7 +154,7 @@ final class Protobuf
                     $pos += 4;
                     break;
                 default:
-                    throw new \RuntimeException("unsupported wire type $wire");
+                    throw new KurrentException("unsupported wire type $wire");
             }
         }
 
@@ -175,11 +182,18 @@ final class Protobuf
     /** Incrementally yields complete gRPC frames from body chunks. */
     public static function grpcFrames(iterable $chunks): \Generator
     {
+        // 17 MiB = the KurrentDB Go client's maxInboundMessageLength
+        // (KurrentDB-Client-Go impl.go): a hostile server may declare up to
+        // 4 GiB and drip bytes into our buffer — reject before accumulating.
+        // Enforced HERE so every consuming path (streamFrames, firstFrame,
+        // discardBody, currentVersion, globalCommitPosition) is covered.
+        $maxFrame = 17 * 1024 * 1024;
         $buffer = '';
         foreach ($chunks as $chunk) {
             $buffer .= $chunk;
             while (\strlen($buffer) >= 5) {
                 $len = \unpack('N', \substr($buffer, 1, 4))[1];
+                $len <= $maxFrame || throw new KurrentException(\sprintf('server sent an oversized gRPC frame (declared %d bytes, cap %d)', $len, $maxFrame));
                 if (\strlen($buffer) < 5 + $len) {
                     break; // wait for the next chunk
                 }
@@ -188,7 +202,7 @@ final class Protobuf
             }
         }
         if ($buffer !== '') {
-            throw new \RuntimeException('truncated gRPC frame (first 64 bytes): ' . \substr(\bin2hex($buffer), 0, 128));
+            throw new KurrentException('truncated gRPC frame (first 64 bytes): ' . \substr(\bin2hex($buffer), 0, 128));
         }
     }
 }

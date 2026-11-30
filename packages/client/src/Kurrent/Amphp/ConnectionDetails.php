@@ -10,16 +10,16 @@ use Kurrent\Exception\KurrentException;
  * A parsed `kurrentdb://` connection (value object, CODING_STANDARDS §4).
  *
  * Grammar: `kurrentdb://[user:pass@]host[:port][?query]` — one target, port
- * default 2113, `Tls=false` required in v0.1 (insecure; TLS is v0.2 work on
+ * default 2113, `Tls=false` required in v0.1 (insecure; TLS is v0.3 work on
  * the same VO). Cluster discovery (comma-separated targets,
- * `+discover://`) arrives with the v0.2 gossip work.
+ * `+discover://`) arrives with the v0.3 gossip work.
  *
  * Trust posture (review-noted, pass 2): the URI can carry credentials, so
  * error messages built here **never echo the URI or any redacted variant of
  * it** — a malformed URI is reported positionally only. Credentials are
  * parsed for *presence* and then discarded: nothing in this VO can leak
  * them through `__debugInfo`, `var_dump`, `var_export`, `json_encode`, or
- * `(array)` casts, because they are simply not stored. v0.2 auth re-reads
+ * `(array)` casts, because they are simply not stored. v0.3 auth re-reads
  * the URI at transport-build time when the secret is actually consumed,
  * stored privately, and never in a public property.
  */
@@ -88,9 +88,9 @@ final class ConnectionDetails
                 $tls = self::tlsFlag($value);
             }
         }
-        $tls && throw new KurrentException('TLS is v0.2 work; use ?Tls=false in v0.1 (insecure testing)');
+        $tls && throw new KurrentException('TLS is v0.3 work; use ?Tls=false in v0.1 (insecure testing)');
         // v0.1: TlsVerifyCert / TlsCaFile / KeepAlive* / NodePreference etc.
-        // are parsed-and-ignored — their behavior is v0.2+ (documented; the
+        // are parsed-and-ignored — their behavior is v0.3+ (documented; the
         // loud-rejection option is tracked with the TLS work)
 
         return new self(

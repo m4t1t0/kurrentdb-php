@@ -12,8 +12,8 @@ alternate implementations never face a BC break from later additions:
 - `reader(string $stream, ?ReadOptions $readOptions = null, ?CallOptions $options = null): Generator<ResolvedEvent>`
   — lazy single-stream, cancellable mid-iteration (`limit = null` means
   unbounded on the wire, `2^63-1` count; direction and `resolveLinks` come
-  from `ReadOptions`; `$>`-link *pairing* is a documented v0.2 deferral —
-  link events currently render as their own envelopes).
+  from `ReadOptions`; `$>`-link *pairing* shipped in v0.2 — paired
+  envelopes with the link's own envelope on `->link`).
 - `readAllEvents(?ReadOptions $readOptions = null, ?CallOptions $options = null): Generator<ResolvedEvent>`
   — lazy `$all`; the enum-shaped `ReadFilter` VO applies here (one filter
   axis at a time, explicit — no default filter excluding `$`-events,

@@ -5,7 +5,7 @@ amphp's async HTTP/2 client, using **no PHP extensions, nothing to compile,
 no custom binary**. Installable from any PHP 8.4/8.5 runtime with Composer.
 
 > 🚧 **Early development.** The frozen contracts package is tagged
-> [`contracts/v1.0.0`](../../releases); the amphp client implementation is at
+> [`contracts/v1.0.0`](https://github.com/m4t1t0/kurrentdb-php/releases); the amphp client implementation is at
 > v0.1 (append + reads). Nothing is on Packagist yet — see
 > [Status](#status).
 

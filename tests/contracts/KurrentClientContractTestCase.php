@@ -273,7 +273,7 @@ abstract class KurrentClientContractTestCase extends TestCase
         try {
             $tail = $client->globalCommitPosition();
         } catch (\Kurrent\Exception\UnsupportedOperationException $exception) {
-            self::markTestSkipped('globalCommitPosition lands in v0.2');
+            self::markTestSkipped('this implementation does not implement globalCommitPosition yet');
         }
 
         // behavior assertion, not a tautology: the log tail is exactly where
@@ -290,7 +290,7 @@ abstract class KurrentClientContractTestCase extends TestCase
         try {
             $client->deleteStream($stream, ExpectedStreamState::StreamExists);
         } catch (\Kurrent\Exception\UnsupportedOperationException $exception) {
-            self::markTestSkipped('deleteStream lands in v0.2');
+            self::markTestSkipped('this implementation does not implement deleteStream yet');
         }
 
         // truncate-before semantics: reads report not-found (empty), and
@@ -313,7 +313,7 @@ abstract class KurrentClientContractTestCase extends TestCase
         try {
             $client->tombstoneStream($stream, ExpectedStreamState::StreamExists);
         } catch (\Kurrent\Exception\UnsupportedOperationException $exception) {
-            self::markTestSkipped('tombstoneStream lands in v0.2');
+            self::markTestSkipped('this implementation does not implement tombstoneStream yet');
         }
 
         // the minimal rich-status decode (round-3 gate) promotes tombstoned

@@ -304,10 +304,6 @@ final class AmphpKurrentClient implements KurrentClientInterface
                 $buffer .= $chunk;
                 while (\strlen($buffer) >= 5) {
                     $len = \unpack('N', \substr($buffer, 1, 4))[1];
-                    // 17 MiB = the gRPC default max receive message size
-                    // (grpc-go): a hostile server may declare up to 4 GiB and
-                    // drip bytes into our buffer — reject before accumulating
-                    $len <= 17 * 1024 * 1024 || throw new KurrentException(\sprintf('server sent an oversized gRPC frame (declared %d bytes)', $len));
                     if (\strlen($buffer) < 5 + $len) {
                         break; // wait for the next chunk
                     }
@@ -323,8 +319,8 @@ final class AmphpKurrentClient implements KurrentClientInterface
                         // yielding nothing
                         continue;
                     }
-                    $resolvedEvent = $parsed['type'] === 'event'
-                        ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null)
+                    $resolvedEvent = ($parsed['type'] === 'event' && isset($parsed['event']))
+                        ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null) // link-only frames (unresolvable targets) are skipped
                         : null;
                     if ($resolvedEvent !== null && self::passesFilter($resolvedEvent, $filter)) {
                         yield $resolvedEvent;
@@ -567,7 +563,9 @@ final class AmphpKurrentClient implements KurrentClientInterface
 
         // rich-status decode first: typed details outrank the trailer strings
         // (grpc-status-details-bin is the server's canonical error channel —
-        // the decoder reads the details-bin from both header sets)
+        // the decoder reads the details-bin from both header sets and
+        // validates its own redirect payloads, same bar as the legacy
+        // trailer path below)
         $rich = RichStatusDecoder::toException($trailers, $context, $response->getHeader('grpc-status-details-bin'));
         if ($rich !== null) {
             throw $rich;

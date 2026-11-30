@@ -41,10 +41,14 @@ interface KurrentClientInterface
      * @param ReadOptions|null $readOptions `ReadOptions::stream($revision, ...)`:
      *        null revision = start of stream (forwards) / **stream end**
      *        (backwards, a null position reads the latest, not the
-     *        beginning); `limit = null` = unbounded.
+     *        beginning); `limit = null` = unbounded. NOTE: eager reads
+     *        materialize every matching event — bound production logs via
+     *        `limit`.
      *        No default filter: `$`-prefixed/system events pass through
      *        unless `readOptions->filter` is set (deliberate deviation
-     *        from the Python client — see ADR-0005).
+     *        from the Python client — see ADR-0005). Single-stream reads
+     *        apply the filter CLIENT-side (the wire filter axis is a
+     *        `$all` feature).
      * @param CallOptions|null $options per-call knobs (timeout, headers)
      * @return list<ResolvedEvent> in read direction order
      * @throws Exception\KurrentException
