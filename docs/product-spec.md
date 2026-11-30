@@ -55,8 +55,8 @@ and `<gh-handle>/kurrentdb-client`, built around the
   ConsumerTooSlow + catch-all `KurrentException`; rich detail decoding later.
 - Frozen core surface (ADR-0005): append, eager+lazy reads incl. `$all`,
   deleteStream, tombstoneStream, currentVersion, globalCommitPosition. The
-  amphp implementation ships v0.1 with append + single-stream reads and
-  `UnsupportedOperationException` for the rest until v0.2.
+  amphp implementation completed the frozen core in v0.2 (no
+  UnsupportedOperationException remains).
 - Subscriptions & metadata management: separate capability interfaces, added
   after the core freeze (non-breaking additions).
 - Connection: `kurrentdb://` URI parsed like official clients + programmatic
@@ -101,8 +101,9 @@ and `<gh-handle>/kurrentdb-client`, built around the
 - **Contract tests** damp the surface at the frozen methods' shape only;
   wire-buffered v0.2 items (TLS, cluster discovery) are
   documented deferrals on their docblocks/README.
-- **v0.2 (pre-v1.0)**: `$all` read polish (filters wiring, links, resolve)
-  + delete/tombstone/globalCommitPosition.
+- **v0.2 (shipped 2026-11-11)**: `$all` polish (server-side filters,
+  `$>`-pairing) + delete/tombstone/globalCommitPosition — see the completed
+  note above.
 - **Deferred to post-v0.2**: catch-up subscriptions, then persistent
   subscriptions (create/update/delete, ack/nack) as separate capability
   interfaces.

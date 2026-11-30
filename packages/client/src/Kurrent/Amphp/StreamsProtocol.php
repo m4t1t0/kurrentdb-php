@@ -375,7 +375,9 @@ final class StreamsProtocol
 
             return \vsprintf('%s%s-%s-%s-%s-%s%s%s', \str_split(\bin2hex($bytes), 4));
         }
-        $string = $id->getString_();
+        // protoc 33.5 generates getString() (no underscore — the PHP-safe
+        // rename only applies to message/class names, not methods)
+        $string = $id->getString();
         if (\is_string($string)) {
             return $string;
         }

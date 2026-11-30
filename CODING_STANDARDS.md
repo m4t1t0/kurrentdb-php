@@ -39,8 +39,9 @@ Standards axis reads this file.
    message + field number (e.g. "shared.UUID: structured=1, string=2"). A
    magic number without a schema citation is a bug incubator — the spike's
    Option-vs-ProposedMessage and stream_name-field-3 incidents both started
-   as uncited assumptions. Keep `../spike/` runnable as the executable
-   reference while protoc-generated stubs are pending.
+   as uncited assumptions. The protoc stubs are committed
+   (packages/client/src/Kurrent/Db/Generated/ — regenerate via
+   tools/gen-stubs.sh); `../spike/` stays runnable as the executable reference.
 9. **Wire facts live in the handoff §5.9**, not in tribal memory: anything
    learned on the wire (required fields, header conventions, server
    versioning quirks) lands in `kurrentdb-php-client-handoff.md` §5.9 the

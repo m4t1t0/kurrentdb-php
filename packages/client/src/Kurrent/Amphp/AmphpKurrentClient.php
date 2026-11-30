@@ -575,8 +575,21 @@ final class AmphpKurrentClient implements KurrentClientInterface
         }
 
         if ($statusCarriesRedirect && \is_string($exceptionTrailer = $field('exception'))) {
-            $exceptionTrailer === 'stream-deleted' || throw new KurrentException(\sprintf('%s (unknown exception trailer "%s")', $context, \substr($exceptionTrailer, 0, 64)));
-            throw new StreamDeletedException(\sprintf('%s (the stream was deleted)', $context));
+            // the server's `exception` trailer convention (mirrors the Go
+            // client's handleError): stream-deleted → StreamDeletedException,
+            // wrong-expected-version → the frozen WrongExpectedVersionException
+            // (with the stream name from its own trailer when present)
+            $trailerStreamName = $field('stream-name') ?? '';
+            $exceptionTrailer === 'stream-deleted'
+                && throw new StreamDeletedException(\sprintf('%s (the stream was deleted)', $context));
+            $exceptionTrailer === 'wrong-expected-version'
+                && throw new WrongExpectedVersionException(
+                    null,
+                    null,
+                    \sprintf('%s (the stream "%s" changed: unexpected expected state)', $context, \substr($trailerStreamName, 0, 128)),
+                );
+
+            throw new KurrentException(\sprintf('%s (unknown exception trailer "%s")', $context, \substr($exceptionTrailer, 0, 64)));
         }
 
         $typed = match ($status) {

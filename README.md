@@ -5,8 +5,8 @@ amphp's async HTTP/2 client, using **no PHP extensions, nothing to compile,
 no custom binary**. Installable from any PHP 8.4/8.5 runtime with Composer.
 
 > 🚧 **Early development.** The frozen contracts package is tagged
-> [`contracts/v1.0.0`](https://github.com/m4t1t0/kurrentdb-php/releases); the amphp client implementation is at
-> v0.1 (append + reads). Nothing is on Packagist yet — see
+> [`contracts/v1.0.0`](https://github.com/m4t1t0/kurrentdb-php/releases); the amphp client
+> implements the full frozen core (v0.2). Nothing is on Packagist yet — see
 > [Status](#status).
 
 ## Why
@@ -30,7 +30,7 @@ as the first step, not researching it.
 | Package | Version | Surface | Notes |
 |---|---|---|---|
 | `m4t1t0/kurrentdb-contracts` | **1.0.0** (tagged) | frozen: `KurrentClientInterface`, value objects, `ExpectedStreamState`, typed exceptions | implementation-free; other transports may implement it |
-| `m4t1t0/kurrentdb-client` | v0.1 (untagged, in-repo) | `append`, `readAll`, `reader`, `readAllEvents`, `currentVersion` — validated against a real KurrentDB via the docker-compose harness | `deleteStream`/`tombstoneStream`/`globalCommitPosition` throw `UnsupportedOperationException` until v0.2 |
+| `m4t1t0/kurrentdb-client` | **v0.2** (in-repo, CI-green) | the FULL frozen core — append, eager + lazy reads (`$all` incl.), delete, tombstone, version/position probes, server-side `$all` filters, `$>`-link pairing, rich-status typed exceptions | validated against a real KurrentDB via the docker-compose harness |
 
 The interface is **frozen** (ADR-0005): later additions are separate
 capability interfaces (subscriptions, stream-metadata management) that any
@@ -69,7 +69,7 @@ read demo) is part of the v1.0 definition of done.
 | [`docs/python-client-api-mapping.md`](docs/python-client-api-mapping.md) | the 1:1 mapping against the Python `kurrentdbclient` reference |
 | [`kurrentdb-php-client-handoff.md`](kurrentdb-php-client-handoff.md) | research ground truth, incl. **§5.9 wire facts** (gRPC-over-HTTP2 gotchas verified on a live server) |
 | [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | the 19 repo rules the review gates enforce |
-| [`spike/`](spike/) | the throwaway validation spike (wire-tap proxy, Go-client reference probe) — kept until protoc stubs land |
+| [`spike/`](spike/) | the validation spike (wire-tap proxy, Go-client reference probe) — the stubs have landed; the wire facts survive in the handoff |
 
 ## Quality & process
 

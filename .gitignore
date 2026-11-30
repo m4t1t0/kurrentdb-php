@@ -13,3 +13,4 @@ spike/goprobe/go-probe
 spike/netdump/netdump
 spike/dump/
 tools/protoc/protoc-*.zip
+output/
