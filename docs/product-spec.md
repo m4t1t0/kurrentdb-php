@@ -104,9 +104,12 @@ and `<gh-handle>/kurrentdb-client`, built around the
 - **v0.2 (shipped 2026-11-11)**: `$all` polish (server-side filters,
   `$>`-pairing) + delete/tombstone/globalCommitPosition — see the completed
   note above.
-- **Deferred to post-v0.2**: catch-up subscriptions, then persistent
-  subscriptions (create/update/delete, ack/nack) as separate capability
-  interfaces.
+- **v0.3 (in progress)**: catch-up subscriptions as capability interfaces
+  (`CatchupSubscribable`/`CatchupSubscription`/`SubscribeOptions` — ADR-0004's
+  post-freeze additions), server-side-filtered `$all` included. Deferred to a
+  later capability: fell-behind resume from checkpoints (sentinels are
+  transport-handled today), then persistent subscriptions
+  (create/update/delete, ack/nack).
 - **v1.0 (definition of done)**: core API parity with the Python
   `kurrentdbclient` — append with expected state, single-stream + `$all`
   reads, both subscription types, typed exceptions, blocking facade — plus

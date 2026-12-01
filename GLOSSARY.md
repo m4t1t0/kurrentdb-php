@@ -52,6 +52,31 @@ _Avoid_: volatile subscription
 **Persistent subscription**:
 A server-managed, competing-consumer group of subscribers created on the server with explicit ack/nack handling.
 
+**Sentinel**:
+A control frame the server interleaves in a subscription's `ReadResp.content` oneof: `confirmation` (2), `checkpoint` (3), `caught_up` (8), `fell_behind` (9). Handled by the transport and NOT yielded — callers see only real events.
+_Avoid_: "marker event" (it is not an event)
+
+**Checkpoint**:
+A sentinel carrying the subscription's resume position (`commit_position`/`prepare_position`) on filtered `$all` subscriptions. v0.3 discards sentinels — no fell-behind resume yet (product spec).
+_Avoid_: "latest position" without the inclusive/exclusive qualifier (anchors are INCLUSIVE)
+
+**Subscription id**:
+The server-assigned UUID string a catch-up subscription receives in its `SubscriptionConfirmation`; empty until confirmed. The contract handle's `id()`.
+_Avoid_: connection id, correlation id
+
+### v0.3 capability vocabulary
+
+**CatchupSubscribable**:
+The post-freeze capability interface (ADR-0004): `subscribeToStream` + `subscribeToAll`, returning a `CatchupSubscription`. Implementations MAY implement it; contract tests skip implementations that don't.
+_Avoid_: adding these methods to the frozen `KurrentClientInterface`
+
+**CatchupSubscription**:
+The live handle: an `IteratorAggregate` yielding `ResolvedEvent`s (historical replay, then live) that never ends on its own — `stop()` is the terminator. Single-use: a second `getIterator()` throws (re-iterating would silently double-deliver every event).
+
+**SubscribeOptions**:
+The catch-up anchor value object: `SubscribeOptions::stream($revision, ...)` / `::all($position, ...)`, `fromEnd` (live-only), `resolveLinks`, `filter`. THE WIRE NAME COLLIDES: the proto's `ReadReq.Options.SubscriptionOptions` is a DIFFERENT thing (the count_option oneof member that switches the read into subscription mode).
+_Avoid_: "SubscriptionOptions" for the contract VO; "subscribe options" ambiguity between the two
+
 ### Client API (decided 2026-11-07 grill session)
 
 **Truncate-before delete**:

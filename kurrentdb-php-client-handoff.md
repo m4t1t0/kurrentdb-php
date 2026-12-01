@@ -203,7 +203,17 @@ Link: https://pkg.go.dev/github.com/phillarmonic/franken-zstd-go
   grpcurl JSON keys for oneofs are the MEMBER field names (oneof names like `filter`/`window` are not fields).
 - [x] All-side wire facts *(backwards-`$all` contract test, 2026-11-10)*:
   `ReadReq.Options.AllOptions.end` = field **3** (streams.proto:57 — *asymmetric* with the single-stream StreamOptions, where `end` = field 4); count accepts the full `2^63-1` "unbounded" convention; client-side white-lists for the uuid `string` form are equivalent to `structured` on reads.
+- [x] Subscription wire facts *(v0.3 catch-up subscriptions, 2026-12-01)*:
+  subscription mode switches the `count_option` oneof from `count` (field 5) to `SubscriptionOptions{}` (field 6, empty message is valid);
+  sentinel oneofs ride `ReadResp.content`: `confirmation` (field 2, carries the server-assigned `subscription_id`), `checkpoint` (field 3), `caught_up` (field 8), `fell_behind` (field 9) — caught_up/fell_behind carry their own resume checkpoint inside (`stream_revision`=2 / `position`=3), which a future fell-behind resume will need;
+  a catch-up subscription to a nonexistent stream is legal — the server confirms and waits for the first event (no `stream_not_found` is sent);
+  `grpc-timeout` + transfer/inactivity timeouts must be DISABLED on streaming reads (a live subscription holds the connection indefinitely; `stop()` is the terminator);
+  every request frame still needs the 5-byte prefix (found via the tap: an unframed payload made the server read `0a 21 0a 17` as the gRPC prefix → "Exception was thrown by handler");
+  `FilterOptions.checkpoint_interval_multiplier` (field 5) governs CHECKPOINT CADENCE on filtered `$all` subscriptions (we hard-code 1 — one checkpoint per event, discarded by the pump; tunable knob is a later addition);
+  anchors are INCLUSIVE: resuming from `globalCommitPosition()`/`currentVersion()` re-delivers the event AT that position — the docblocks pin this (glossary rule: never say "latest position" without the qualifier).
 - [ ] Metadata and deadlines: per-call metadata, deadline propagation (`grpc-timeout` header sent; parsing verified incoming), TLS options from `kurrentdb://`.
+- [ ] Live-subscription liveness: `streaming: true` disables `grpc-timeout` + transfer/inactivity timeouts by design (stop() is the terminator) — a dead peer (NAT drop, node death without FIN) leaves `foreach` blocked forever. Deferred: HTTP/2 keepalive PINGs + N-missed-pings → ServiceUnavailableException.
+- [ ] Subscription auth + termination UX: `authorization: Basic …` from parsed credentials (v0.3 queue); expose WHY a subscription ended (stop vs server-end vs failure) on the handle; fell-behind resume from the checkpoint sentinels carry.
 - [x] Keepalive / ping / idle-connection behavior in amphp: HTTP/2-level PING frames observed on connections during the spike via the netdump capture. *(partially verified — no long-idle soak test yet)*
 - [x] Confirm the Go client's `protos` package is Apache-2.0 and use it for `protoc` PHP stub generation. *(verified: repo LICENSE is Apache-2.0 © Kurrent, Inc; protos for v1 and the new v2 protocols captured in `spike/protos/`)*
 - [x] PHP protobuf runtime: `google/protobuf` composer package chosen by the 2026-11-07 grill session (portable at runtime, optional `ext-protobuf` acceleration).
