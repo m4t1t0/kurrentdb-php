@@ -7,10 +7,13 @@ namespace Kurrent\Amphp;
 use Amp\Http\Client\HttpClient;
 use Amp\Http\Client\HttpClientBuilder;
 use Amp\Http\Client\Interceptor\RemoveRequestHeader;
+use Amp\DeferredCancellation;
 use Amp\Http\Client\Request;
 use Amp\Http\Client\StreamedContent;
 use Amp\Http\Client\TimeoutException;
 use Kurrent\CallOptions;
+use Kurrent\CatchupSubscription;
+use Kurrent\CatchupSubscribable;
 use Kurrent\EventData;
 use Kurrent\ExpectedStreamState;
 use Kurrent\Exception\AccessDeniedException;
@@ -24,15 +27,17 @@ use Kurrent\KurrentClientInterface;
 use Kurrent\Position;
 use Kurrent\ReadFilter;
 use Kurrent\ReadFilterKind;
+use Kurrent\SubscribeOptions;
 use Kurrent\ReadOptions;
 use Kurrent\ResolvedEvent;
 
 /**
  * The pure-PHP amphp implementation of {@see KurrentClientInterface}.
  *
- * v0.2 implemented surface: the FULL frozen core — `append`, `readAll`,
+ * v0.3 implemented surface: the FULL frozen core — `append`, `readAll`,
  * `reader`, `readAllEvents`, `deleteStream`, `tombstoneStream`,
- * `currentVersion`, `globalCommitPosition`. No
+ * `currentVersion`, `globalCommitPosition` — plus the v0.3
+ * {@see CatchupSubscribable} capability (catch-up subscriptions). No
  * {@see UnsupportedOperationException} remains on this implementation.
  *
  * gRPC over cleartext HTTP/2 (prior knowledge) via amphp/http-client 5.x —
@@ -40,14 +45,14 @@ use Kurrent\ResolvedEvent;
  * calls, one DATA chunk per frame + half-close, trailers carry the final
  * grpc-status, `requires-leader: true` on appends.
  */
-final class AmphpKurrentClient implements KurrentClientInterface
+final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscribable
 {
     private ?HttpClient $client = null;
     private bool $serverReady = false;
 
     private ConnectionDetails $connection;
 
-    public function __construct(string $uri)
+    public function __construct(#[\SensitiveParameter] string $uri)
     {
         $this->connection = ConnectionDetails::parse($uri);
     }
@@ -370,7 +375,10 @@ final class AmphpKurrentClient implements KurrentClientInterface
         if (!\is_string($created) || !\ctype_digit($created)) {
             return null;
         }
-        \strlen($created) > 19 || $created <= '9223372036854775807' || throw new KurrentException('server sent an out-of-range "created" timestamp');
+        // in-range = at most 19 digits AND lexicographically <= int64 max;
+        // overlong strings are the exact case this guard exists for (they
+        // must throw, not slip through the || chain)
+        (\strlen($created) <= 19 && $created <= '9223372036854775807') || throw new KurrentException('server sent an out-of-range "created" timestamp');
 
         $totalNanos = (int) $created;
 
@@ -397,13 +405,155 @@ final class AmphpKurrentClient implements KurrentClientInterface
         return ['revision', $expected];
     }
 
-    // --- transport ----------------------------------------------------------
+    // --- subscriptions (v0.3 capability) ------------------------------------
+
+    public function subscribeToStream(string $stream, ?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
+    {
+        $subscribeOptions ??= SubscribeOptions::stream();
+        // axis guard: subscribeToStream ignores allPosition BY DESIGN, so an
+        // options object built for `subscribeToAll` silently replaying the
+        // stream from its start (instead of the caller's $all checkpoint)
+        // must be a loud caller bug, not silent data duplication
+        ($subscribeOptions->allPosition === null) || throw new \InvalidArgumentException(
+            'SubscribeOptions::all() given to subscribeToStream — use SubscribeOptions::stream() for single-stream subscriptions',
+        );
+        $from = $subscribeOptions->fromEnd
+            ? 'end'
+            : ($subscribeOptions->streamRevision ?? 'start');
+
+        return $this->buildSubscription(
+            fn (): string => StreamsProtocol::readReq(
+                $stream,
+                0, // count is unused in subscription mode (count_option carries SubscriptionOptions)
+                $from,
+                backwards: false, // catch-up subscriptions are forwards-only
+                resolveLinks: $subscribeOptions->resolveLinks,
+                subscription: true,
+            ),
+            $subscribeOptions->filter,
+            $options,
+            clientSideBelt: true,
+        );
+    }
+
+    public function subscribeToAll(?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
+    {
+        $subscribeOptions ??= SubscribeOptions::all();
+        // axis guard: subscribeToAll ignores streamRevision BY DESIGN — a
+        // stream-subscription options object here would replay the ENTIRE log
+        // from its start instead of the caller's stored revision
+        ($subscribeOptions->streamRevision === null) || throw new \InvalidArgumentException(
+            'SubscribeOptions::stream() given to subscribeToAll — use SubscribeOptions::all() for `$all` subscriptions',
+        );
+        $allPosition = $subscribeOptions->allPosition;
+        $from = $subscribeOptions->fromEnd
+            ? 'end'
+            : ($allPosition === null ? 'start' : [$allPosition->commitPosition, $allPosition->preparePosition]);
+
+        return $this->buildSubscription(
+            fn (): string => StreamsProtocol::readAllReq(
+                $from,
+                0, // count is unused in subscription mode
+                backwards: false, // catch-up subscriptions are forwards-only
+                filter: $subscribeOptions->filter,
+                resolveLinks: $subscribeOptions->resolveLinks,
+                subscription: true,
+            ),
+            $subscribeOptions->filter,
+            $options,
+            clientSideBelt: false,
+        );
+    }
+
+    /**
+     * Assembles the subscription: the request fires on first iteration
+     * (generator semantics — building the handle starts nothing). The server
+     * confirms with a SubscriptionConfirmation (its id lands on the handle),
+     * replays history, then pushes live events indefinitely. Sentinel frames
+     * (caught-up/fell-behind/checkpoints) are transport-handled and not
+     * yielded. `stop()` cancels the pending read — the generator finishes
+     * cleanly and the transport closes in `finally`.
+     */
+    private function buildSubscription(\Closure $requestFactory, null|ReadFilter $filter, ?CallOptions $options, bool $clientSideBelt): CatchupSubscription
+    {
+        $cancellation = new DeferredCancellation();
+        $token = $cancellation->getCancellation();
+        $subscription = new AmphpCatchupSubscription($cancellation);
+
+        $pump = function () use ($requestFactory, $filter, $options, $subscription, $token, $cancellation, $clientSideBelt): \Generator {
+            $response = null;
+            try {
+                $response = $this->grpc(self::path('Streams', 'Read'), [Protobuf::grpcFrame($requestFactory())], $options, $token, streaming: true);
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response, $token)) as $payload) {
+                    $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
+                    $event = ($parsed['type'] === 'event' && isset($parsed['event']))
+                        ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null)
+                        : null;
+                    // the belt applies ONLY where it is the primary filter —
+                    // on server-side-filtered $all subscriptions re-filtering
+                    // resolved links (streamName = the TARGET's) could drop
+                    // events the server deliberately delivered
+                    if ($event !== null && (!$clientSideBelt || self::passesFilter($event, $filter))) {
+                        yield $event;
+                        continue;
+                    }
+
+                    // control frames, dispatched explicitly — sentinels are
+                    // transport-handled (no fell-behind resume yet, product
+                    // spec), known-but-unexpected content is a typed failure,
+                    // and truly unknown content is tolerated for forward
+                    // compatibility with newer server content oneofs
+                    match ($parsed['type'] ?? 'unknown') {
+                        'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
+                        'checkpoint', 'caught_up', 'fell_behind' => null,
+                        'stream_not_found' => throw new KurrentException('subscription target stream not found'),
+                        'unknown' => null,
+                        default => throw new KurrentException('unexpected ReadResp content type'),
+                    };
+                }
+                $this->assertCompleted($response, 'read subscription');
+                // Reaching this line means the server ENDED the stream itself
+                // (grpc-status 0 + body EOF) — the contract says the iterator
+                // never ends on its own, so this is a failure, not a finish
+                throw new KurrentException('subscription ended unexpectedly (the server closed the read stream)');
+            } catch (\Amp\CancelledException $error) {
+                // stop() is the ONLY sanctioned terminator; a cancellation
+                // from any other source is a transport failure, not a clean end
+                if (!$cancellation->isCancelled()) {
+                    throw new ServiceUnavailableException('subscription read was cancelled unexpectedly', previous: $error);
+                }
+            } catch (TimeoutException $error) {
+                throw new DeadlineExceededException($error->getMessage(), previous: $error);
+            } catch (\Amp\Http\Client\HttpException $error) {
+                throw new ServiceUnavailableException($error->getMessage(), previous: $error);
+            } finally {
+                if ($response !== null) {
+                    $response->getBody()->close();
+                }
+                // terminate EXPLICITLY — body close() alone does not RST the
+                // stream (that is destructor-ordered); the token does it now
+                $cancellation->cancel();
+            }
+        };
+
+        $subscription->setPump($pump);
+
+        return $subscription;
+    }
+
 
     /**
      * Sends one gRPC request framed by $frames; returns the Response object
      * (headers only; body may still be streaming).
+     *
+     * Two modes: unary-ish calls carry a `grpc-timeout` deadline from
+     * `$options` (CallOptions::timeoutMs) and kill the exchange on the
+     * transport timeouts; `streaming: true` (live subscriptions) omits the
+     * deadline AND disables the transfer/inactivity timeouts — the
+     * subscription holds the connection indefinitely, so `timeoutMs` is
+     * deliberately ignored and `$cancellation` (stop()) is the terminator.
      */
-    private function grpc(string $path, array $frames, ?CallOptions $options, bool $requiresLeader = false): object
+    private function grpc(string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false): object
     {
         $timeoutMs = $options?->timeoutMs ?? 30_000;
         $request = new Request(
@@ -413,20 +563,30 @@ final class AmphpKurrentClient implements KurrentClientInterface
         $request->setProtocolVersions(['2']);
         $request->setHeader('content-type', 'application/grpc');
         $request->setHeader('te', 'trailers');
-        $request->setHeader('grpc-timeout', ($timeoutMs * 1000) . 'u');
+        if (!$streaming) {
+            $request->setHeader('grpc-timeout', ($timeoutMs * 1000) . 'u'); // a live subscription must not carry a server-side deadline
+        }
         $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.1');
         if ($requiresLeader) {
             $request->setHeader('requires-leader', 'true');
         }
         $request->setBody(StreamedContent::fromStream(new ContentStream($frames)));
-        $request->setTransferTimeout(\max(1, (int) \ceil($timeoutMs / 1000))); // ceil keeps sub-second deadlines alive
-        $request->setInactivityTimeout(20);
+        if ($streaming) {
+            // a live subscription holds the connection indefinitely: the
+            // transport timeouts must not kill it (stop() is the terminator)
+            $request->setTransferTimeout(0);
+            $request->setInactivityTimeout(0);
+        } else {
+            $request->setTransferTimeout(\max(1, (int) \ceil($timeoutMs / 1000))); // ceil keeps sub-second deadlines alive
+            $request->setInactivityTimeout(20);
+        }
         $request->setBodySizeLimit(0); // unlimited — server-streamed bodies may exceed 10 MiB
 
         $this->ensureServerReady();
 
+        // a CancelledException (stop()) propagates to the pump's clean-end catch
         try {
-            return $this->httpClient()->request($request);
+            return $this->httpClient()->request($request, $cancellation);
         } catch (TimeoutException $error) {
             throw new DeadlineExceededException($error->getMessage(), previous: $error);
         } catch (\Amp\Http\Client\HttpException $error) {
@@ -456,7 +616,7 @@ final class AmphpKurrentClient implements KurrentClientInterface
                 $response = $this->httpClient()->request(new Request(
                     ($this->connection->tls ? 'https://' : 'http://') . $this->connection->httpAuthority() . '/health/live',
                 ));
-                $response->getBody()->buffer();
+                $response->getBody()->buffer(limit: 64 * 1024); // bounded: an unauthenticated cleartext endpoint must not buffer unbounded
                 $lastOutcome = 'HTTP ' . $response->getStatus();
                 // a 503 during startup is a "not yet", not a "ready" — only
                 // healthy statuses may cache the readiness flag (review-noted
@@ -475,10 +635,10 @@ final class AmphpKurrentClient implements KurrentClientInterface
         }
     }
 
-    private function bodyChunks(object $response): \Generator
+    private function bodyChunks(object $response, ?\Amp\Cancellation $cancellation = null): \Generator
     {
         $body = $response->getBody();
-        while (null !== $chunk = $body->read()) {
+        while (null !== $chunk = $body->read($cancellation)) {
             yield $chunk;
         }
     }

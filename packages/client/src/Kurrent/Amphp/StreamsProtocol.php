@@ -152,7 +152,7 @@ final class StreamsProtocol
      * A filter on single-stream reads applies CLIENT-side (the wire filter
      * axis is a `$all` feature).
      */
-    public static function readReq(string $stream, int $count, null|int|string $from = 'start', bool $backwards = false, bool $resolveLinks = false): string
+    public static function readReq(string $stream, int $count, null|int|string $from = 'start', bool $backwards = false, bool $resolveLinks = false, bool $subscription = false): string
     {
         $streamOption = new ReadReq\Options\StreamOptions();
         $streamOption->setStreamIdentifier(self::streamIdentifier($stream));
@@ -168,7 +168,7 @@ final class StreamsProtocol
             ? ReadReq\Options\ReadDirection::Backwards
             : ReadReq\Options\ReadDirection::Forwards);
         $options->setResolveLinks($resolveLinks);
-        $options->setCount($count);
+        self::setCountOption($options, $count, $subscription);
         $options->setNoFilter(new PBEmpty());
         $options->setUuidOption(self::structuredUuidOption());
 
@@ -184,7 +184,7 @@ final class StreamsProtocol
      *
      * @param string|array{0:int,1:int}|null $from 'start'|'end'|Position pair
      */
-    public static function readAllReq(string|array|null $from = 'start', int $count = 100, bool $backwards = false, null|ReadFilter $filter = null, bool $resolveLinks = false): string
+    public static function readAllReq(string|array|null $from = 'start', int $count = 100, bool $backwards = false, null|ReadFilter $filter = null, bool $resolveLinks = false, bool $subscription = false): string
     {
         $allOption = new ReadReq\Options\AllOptions();
         match (true) {
@@ -201,7 +201,7 @@ final class StreamsProtocol
             ? ReadReq\Options\ReadDirection::Backwards
             : ReadReq\Options\ReadDirection::Forwards);
         $options->setResolveLinks($resolveLinks);
-        $options->setCount($count);
+        self::setCountOption($options, $count, $subscription);
         if ($filter === null) {
             $options->setNoFilter(new PBEmpty());
         } else {
@@ -246,8 +246,8 @@ final class StreamsProtocol
             ReadFilterKind::StreamName => $filterOptions->setStreamIdentifier($expression),
             ReadFilterKind::EventTypePrefix => $filterOptions->setEventType($expression),
         };
-        $filterOptions->setCount(new PBEmpty()); // window: unbounded search for reads
-        $filterOptions->setCheckpointIntervalMultiplier(1); // read-irrelevant; validated >= 1
+        $filterOptions->setCount(new PBEmpty()); // window: unbounded search (shared by filtered reads AND filtered $all subscriptions — the server requires a window)
+        $filterOptions->setCheckpointIntervalMultiplier(1); // governs checkpoint cadence on filtered subscriptions only; irrelevant for reads (min value 1)
 
         return $filterOptions;
     }
@@ -308,18 +308,50 @@ final class StreamsProtocol
     }
 
     /**
-     * Parse ReadResp: event=1 (with the `$>` link at 2 when resolve_links is
-     * set), stream_not_found=4 (deleted/truncated-before streams).
+     * Parse ReadResp. The content oneof (ReadResp, streams.proto:95-105):
+     * event=1 (with the `$>` link at event.link=2 when resolve_links is set),
+     * subscription_confirmation=2 (carries subscription_id), checkpoint=3,
+     * stream_not_found=4, caught_up=8, fell_behind=9 (the last two carry
+     * their own resume checkpoint: stream_revision=2 / position=3 inside
+     * their messages — needed by a future fell-behind resume).
      *
-     * @return array{type:'event'|'stream_not_found'|'unknown',event?:array,link?:array,commit_position?:int}
+     * @return array{
+     *     type:'event'|'confirmation'|'checkpoint'|'stream_not_found'|'caught_up'|'fell_behind'|'unknown',
+     *     event?:array,link?:array,commit_position?:int,prepare_position?:int,
+     *     subscription_id?:string
+     * }
      */
     public static function parseReadResponse(string $msg, bool $withLink = false): array
     {
         $resp = new ReadResp();
-        $resp->mergeFromString($msg);
+        try {
+            $resp->mergeFromString($msg);
+        } catch (\Exception $error) {
+            // server bytes, untyped by contract — a hostile/broken frame must
+            // not escape as a vendor GPBDecodeException (frozen @throws)
+            throw new KurrentException('malformed ReadResp frame', 0, $error);
+        }
 
         if ($resp->getStreamNotFound() !== null) {
             return ['type' => 'stream_not_found'];
+        }
+
+        // subscription lifecycle sentinels (sent when count_option on the
+        // ReadReq.Options was SubscriptionOptions): confirmation (field 2)
+        // carries the server-assigned subscription id; caught-up/fell-behind
+        // (fields 8/9) mark the historical→live transition; checkpoints
+        // (field 3) are the \$all-filter resume positions
+        if (($confirmation = $resp->getConfirmation()) !== null) {
+            return ['type' => 'confirmation', 'subscription_id' => $confirmation->getSubscriptionId()];
+        }
+        if (($checkpoint = $resp->getCheckpoint()) !== null) {
+            return ['type' => 'checkpoint', 'commit_position' => $checkpoint->getCommitPosition(), 'prepare_position' => $checkpoint->getPreparePosition()];
+        }
+        if ($resp->getCaughtUp() !== null) {
+            return ['type' => 'caught_up'];
+        }
+        if ($resp->getFellBehind() !== null) {
+            return ['type' => 'fell_behind'];
         }
 
         $readEvent = $resp->getEvent();
@@ -405,6 +437,20 @@ final class StreamsProtocol
         $uuid->setStructured($structured);
 
         return $uuid;
+    }
+
+    /**
+     * count_option oneof (ReadReq.Options field 5|6): reads carry a
+     * force-encoded `count`; subscriptions carry SubscriptionOptions{}
+     * instead (the server then streams confirmation + history + live events).
+     */
+    private static function setCountOption(ReadReq\Options $options, int $count, bool $subscription): void
+    {
+        if ($subscription) {
+            $options->setSubscription(new ReadReq\Options\SubscriptionOptions());
+        } else {
+            $options->setCount($count);
+        }
     }
 
     private static function structuredUuidOption(): ReadReq\Options\UUIDOption

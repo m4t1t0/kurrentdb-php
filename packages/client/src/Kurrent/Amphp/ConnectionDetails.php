@@ -40,7 +40,7 @@ final class ConnectionDetails
             : $this->host . ':' . $this->port;
     }
 
-    public static function parse(string $uri): self
+    public static function parse(#[\SensitiveParameter] string $uri): self
     {
         if (!\str_starts_with($uri, 'kurrentdb://')) {
             throw new KurrentException(\sprintf('Only kurrentdb:// uris are supported in v0.1 (got a %d-character string)', \strlen($uri)));

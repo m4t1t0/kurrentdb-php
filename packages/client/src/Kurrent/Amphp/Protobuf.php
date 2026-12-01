@@ -146,10 +146,12 @@ final class Protobuf
                     $pos += $size;
                     break;
                 case self::I64:
+                    $pos + 8 <= $len || throw new KurrentException('truncated fixed64 field');
                     $fields[] = [$field, $wire, \substr($buf, $pos, 8)];
                     $pos += 8;
                     break;
                 case self::I32:
+                    $pos + 4 <= $len || throw new KurrentException('truncated fixed32 field');
                     $fields[] = [$field, $wire, \substr($buf, $pos, 4)];
                     $pos += 4;
                     break;
@@ -197,6 +199,10 @@ final class Protobuf
                 if (\strlen($buffer) < 5 + $len) {
                     break; // wait for the next chunk
                 }
+                // the compression flag byte must be 0 — we never advertise
+                // grpc-encoding, so a non-zero flag is a protocol violation
+                // (feeding "compressed" bytes to the parser would crash it)
+                $buffer[0] === "\x00" || throw new KurrentException('server sent a compressed gRPC frame (we never negotiated grpc-encoding)');
                 yield \substr($buffer, 5, $len);
                 $buffer = \substr($buffer, 5 + $len);
             }
