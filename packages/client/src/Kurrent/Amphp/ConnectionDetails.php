@@ -16,12 +16,15 @@ use Kurrent\Exception\KurrentException;
  *
  * Trust posture (review-noted, pass 2): the URI can carry credentials, so
  * error messages built here **never echo the URI or any redacted variant of
- * it** — a malformed URI is reported positionally only. Credentials are
- * parsed for *presence* and then discarded: nothing in this VO can leak
- * them through `__debugInfo`, `var_dump`, `var_export`, `json_encode`, or
- * `(array)` casts, because they are simply not stored. v0.3 auth re-reads
- * the URI at transport-build time when the secret is actually consumed,
- * stored privately, and never in a public property.
+ * it** — a malformed URI is reported positionally only. v0.3 auth CONSUMES
+ * the credentials. The storage shape is the one rendering-CANNOT-see: the
+ * secret exists only as a captured variable inside a private \Closure (the
+ * closure that builds the header value) — `print_r`, `var_export` and
+ * `(array)` casts render a private property but show closures as opaque
+ * `Closure` objects with no captured values; `var_dump` is intercepted by
+ * `__debugInfo` (redacted); `json_encode` skips private properties; and
+ * `serialize`/unserialization are REJECTED outright (rule 12: no stub that
+ * lies). The redaction test pins every one of these renderings.
  */
 final class ConnectionDetails
 {
@@ -30,7 +33,44 @@ final class ConnectionDetails
         public readonly int $port,
         public readonly bool $tls,
         public readonly bool $hasCredentials,
+        private readonly null|\Closure $authorization,
     ) {}
+
+    /**
+     * The `authorization: <value>` header value for every gRPC call, or null
+     * when the URI carries no credentials (anonymous access — explicit, not
+     * a default downgrade). Value: `Basic <base64(user:pass)>`, built from
+     * the PERCENT-DECODED userinfo (the header carries raw bytes, not the
+     * escaped form). The credential itself lives ONLY as a variable captured
+     * by this closure — see the class docblock for why that is the one shape
+     * renderings cannot expose.
+     */
+    public function authorizationHeader(): null|string
+    {
+        return $this->authorization === null ? null : ($this->authorization)();
+    }
+
+    /** Rendering guard: var_dump shows the redacted shape, never the closure. */
+    public function __debugInfo(): array
+    {
+        return [
+            'host' => $this->host,
+            'port' => $this->port,
+            'tls' => $this->tls,
+            'hasCredentials' => $this->hasCredentials,
+            'authorization' => $this->authorization !== null ? 'Basic [redacted]' : null,
+        ];
+    }
+
+    public function __serialize(): array
+    {
+        throw new KurrentException('ConnectionDetails is not serializable (the authorization secret must not ride serialization)');
+    }
+
+    public function __unserialize(array $data): void
+    {
+        throw new KurrentException('ConnectionDetails is not serializable (the authorization secret must not ride serialization)');
+    }
 
     /** Authority for http:// URLs (re-brackets IPv6 literals). */
     public function httpAuthority(): string
@@ -52,13 +92,34 @@ final class ConnectionDetails
 
         // userinfo is everything before the LAST '@' (a password may itself
         // contain '@' only percent-encoded, but being liberal here prevents
-        // silent credential drops); presence is tracked, value discarded —
-        // the only storage shape that cannot leak
+        // silent credential drops). v0.3: the credential builds the Basic
+        // auth header — stored ONLY in the guarded private property below.
         $atPos = \strrpos($targetPart, '@');
         $hasCredentials = false;
+        $authorization = null;
         if ($atPos !== false && $atPos > 0) {
             $hasCredentials = true;
+            $userinfo = \substr($targetPart, 0, $atPos);
             $targetPart = \substr($targetPart, $atPos + 1);
+
+            // RFC 3986: password starts at the FIRST ':' (the password may
+            // itself contain ':'); both parts are percent-decoded because
+            // the header carries the raw credential bytes
+            $separator = \strpos($userinfo, ':');
+            $user = \rawurldecode($separator === false ? $userinfo : \substr($userinfo, 0, $separator));
+            $pass = \rawurldecode($separator === false ? '' : \substr($userinfo, $separator + 1));
+
+            // a CRLF in a decoded credential would smuggle a second header
+            // onto the wire (header-injection vector) — reject loudly
+            if (\strpbrk($user, "\r\n") !== false || \strpbrk($pass, "\r\n") !== false) {
+                throw new KurrentException('decoded userinfo contains a newline (header-injection guard)');
+            }
+
+            // the credential is captured by a CLOSURE, not stored as a value:
+            // every object rendering (print_r, var_export, (array) cast, ...)
+            // sees an opaque Closure, never the bytes
+            $scheme = 'Basic ';
+            $authorization = static fn (): string => $scheme . \base64_encode($user . ':' . $pass);
         }
 
         \parse_str($queryStr, $query);
@@ -98,6 +159,7 @@ final class ConnectionDetails
             port: $port,
             tls: false, // enforced above; the field keeps the shape TLS work will fill
             hasCredentials: $hasCredentials,
+            authorization: $authorization,
         );
     }
 

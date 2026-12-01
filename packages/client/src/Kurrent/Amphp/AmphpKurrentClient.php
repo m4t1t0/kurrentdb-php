@@ -567,6 +567,11 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $request->setHeader('grpc-timeout', ($timeoutMs * 1000) . 'u'); // a live subscription must not carry a server-side deadline
         }
         $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.1');
+        // v0.3 auth: `authorization: Basic <base64(user:pass)>` from the URI's
+        // userinfo (ConnectionDetails guards the secret; null = anonymous)
+        if (($authorization = $this->connection->authorizationHeader()) !== null) {
+            $request->setHeader('authorization', $authorization);
+        }
         if ($requiresLeader) {
             $request->setHeader('requires-leader', 'true');
         }
