@@ -322,4 +322,179 @@ abstract class KurrentClientContractTestCase extends TestCase
         $this->expectException(\Kurrent\Exception\StreamDeletedException::class);
         $client->append($stream, [\Kurrent\EventData::json('post', [])], \Kurrent\ExpectedStreamState::Any);
     }
+
+    // --- subscriptions (v0.3 capability interfaces) --------------------------
+
+    public function testCatchupSubscriptionStreamsHistoricalThenLive(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        $client->append($stream, [
+            \Kurrent\EventData::json('s1', []),
+            \Kurrent\EventData::json('s2', []),
+        ], ExpectedStreamState::NoStream);
+
+        if (!$client instanceof \Kurrent\CatchupSubscribable) {
+            self::markTestSkipped('this implementation does not implement the catch-up-subscription capability yet');
+        }
+        $sub = $client->subscribeToStream($stream);
+
+        // a SECOND client appends a live event while the subscription runs —
+        // the delayed appender fiber runs on the Revolt loop while the
+        // subscription read is suspended
+        $appender = \Amp\async(function () use ($stream): void {
+            \Amp\delay(0.5);
+            $this->createClient()->append($stream, [\Kurrent\EventData::json('s3', [])], 1);
+        });
+
+        $types = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $types[] = $resolved->eventType;
+            if (\count($types) >= 3) {
+                $sub->stop();
+                break;
+            }
+        }
+        $appender->await();
+
+        self::assertSame(['s1', 's2', 's3'], $types, 'historical replay + live push, in order');
+        self::assertNotSame('', $sub->id(), 'the server confirms the subscription with an id');
+    }
+
+    public function testCatchupSubscriptionStopsCleanly(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        $client->append($stream, [
+            \Kurrent\EventData::json('p1', []),
+            \Kurrent\EventData::json('p2', []),
+        ], ExpectedStreamState::NoStream);
+
+        if (!$client instanceof \Kurrent\CatchupSubscribable) {
+            self::markTestSkipped('this implementation does not implement the catch-up-subscription capability yet');
+        }
+        $sub = $client->subscribeToStream($stream);
+
+        // stop() inside the loop: the pending read is cancelled, the iterator
+        // finishes cleanly, and the historical events collected so far hold
+        $types = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $types[] = $resolved->eventType;
+            if (\count($types) >= 2) {
+                $sub->stop();
+            }
+        }
+
+        self::assertSame(['p1', 'p2'], $types);
+    }
+
+    public function testSubscribeToAllYieldsHistoricalAndLiveAcrossStreams(): void
+    {
+        $client = $this->createClient();
+        $streamA = $this->newStreamName();
+        $streamB = $this->newStreamName();
+        $client->append($streamA, [\Kurrent\EventData::json('a1', [])], ExpectedStreamState::NoStream);
+        $client->append($streamB, [\Kurrent\EventData::json('b1', [])], ExpectedStreamState::NoStream);
+
+        if (!$client instanceof \Kurrent\CatchupSubscribable) {
+            self::markTestSkipped('this implementation does not implement the catch-up-subscription capability yet');
+        }
+
+        // server-side filter: ONLY our two streams (include direction)
+        $sub = $client->subscribeToAll(\Kurrent\SubscribeOptions::all(
+            filter: new \Kurrent\ReadFilter(\Kurrent\ReadFilterKind::StreamName, [$streamA, $streamB], include: true),
+        ));
+
+        $appender = \Amp\async(function () use ($streamA): void {
+            \Amp\delay(0.5);
+            $this->createClient()->append($streamA, [\Kurrent\EventData::json('a2', [])], 0);
+        });
+
+        $types = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName === $streamA || $resolved->streamName === $streamB) {
+                $types[] = $resolved->eventType;
+                if (\count($types) >= 3) {
+                    $sub->stop();
+                    break;
+                }
+            }
+        }
+        $appender->await();
+
+        self::assertSame(['a1', 'b1', 'a2'], $types, 'historical log order + live push through the server-side filter');
+    }
+
+    public function testCatchupSubscriptionIsSingleUse(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        $client->append($stream, [\Kurrent\EventData::json('only', [])], ExpectedStreamState::NoStream);
+
+        if (!$client instanceof \Kurrent\CatchupSubscribable) {
+            self::markTestSkipped('this implementation does not implement the catch-up-subscription capability yet');
+        }
+
+        $sub = $client->subscribeToStream($stream);
+        $seen = 0;
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $seen++;
+            $sub->stop();
+            break;
+        }
+        self::assertSame(1, $seen);
+
+        // re-iterating the handle must FAIL loudly, not silently open a second
+        // server-side subscription that double-delivers every event
+        $this->expectException(\LogicException::class);
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+        }
+    }
+
+    public function testCatchupSubscriptionFromEndYieldsOnlyLive(): void
+    {
+        $client = $this->createClient();
+        $stream = $this->newStreamName();
+        // historical events committed BEFORE the subscription must NOT appear
+        $client->append($stream, [\Kurrent\EventData::json('past', [])], ExpectedStreamState::NoStream);
+
+        if (!$client instanceof \Kurrent\CatchupSubscribable) {
+            self::markTestSkipped('this implementation does not implement the catch-up-subscription capability yet');
+        }
+
+        $sub = $client->subscribeToStream($stream, \Kurrent\SubscribeOptions::stream(fromEnd: true));
+
+        $appender = \Amp\async(function () use ($stream): void {
+            \Amp\delay(0.5);
+            $this->createClient()->append($stream, [\Kurrent\EventData::json('live', [])], 0);
+        });
+
+        $types = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $types[] = $resolved->eventType;
+            $sub->stop();
+            break;
+        }
+        $appender->await();
+
+        self::assertSame(['live'], $types, 'fromEnd skips the historical event, yields only the live one');
+    }
 }

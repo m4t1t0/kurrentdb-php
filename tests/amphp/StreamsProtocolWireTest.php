@@ -93,4 +93,33 @@ final class StreamsProtocolWireTest extends TestCase
         $hexOff = \bin2hex(StreamsProtocol::readReq('orders-42', 10));
         self::assertStringNotContainsString('2001', $hexOff, 'resolve_links=false stays omitted');
     }
+    public function testSubscriptionModeSwapsCountForSubscriptionOptions(): void
+    {
+        // v0.3 pin: subscription mode switches the count_option oneof from
+        // `count` (field 5, force-encoded) to SubscriptionOptions{} (field 6)
+        // — the server otherwise rejects the read as a plain bounded read
+        $hex = \bin2hex(StreamsProtocol::readReq('orders-42', 0, subscription: true));
+        self::assertStringContainsString('3200', $hex, 'SubscriptionOptions{} (field 6) must be present in subscription mode');
+        self::assertStringNotContainsString('2800', $hex, 'count (field 5) must be absent in subscription mode');
+
+        $allHex = \bin2hex(StreamsProtocol::readAllReq('start', 0, subscription: true));
+        self::assertStringContainsString('3200', $allHex, 'the $all subscription carries SubscriptionOptions{} too');
+
+        $plainHex = \bin2hex(StreamsProtocol::readReq('orders-42', 10));
+        self::assertStringContainsString('280a', $plainHex, 'plain reads keep the force-encoded count');
+    }
+
+    public function testFilteredAllSubscriptionCarriesFilterWindowAndSubscription(): void
+    {
+        // round-4-style pin: the contract's filtered-$all test re-filters
+        // client-side, so a regression dropping the SERVER-side filter would
+        // still pass — pin the exact combination instead
+        $filter = new ReadFilter(ReadFilterKind::StreamName, ['contract-abc'], include: true);
+        $hex = \bin2hex(StreamsProtocol::readAllReq('start', 0, filter: $filter, subscription: true));
+
+        self::assertStringContainsString('3200', $hex, 'SubscriptionOptions{} (count_option oneof member field 6, empty) present');
+        self::assertStringContainsString('3a14', $hex, 'filter_option=Filter (Options field 7) present alongside SubscriptionOptions');
+        self::assertStringContainsString('2200', $hex, 'window.count (FilterOptions field 4, empty) present — the server requires a window');
+        self::assertStringContainsString('2801', $hex, 'checkpoint_interval_multiplier (FilterOptions field 5) present');
+    }
 }
