@@ -1,0 +1,43 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kurrent;
+
+/**
+ * A live catch-up subscription handle.
+ *
+ * Iterating yields {@see ResolvedEvent}s from the anchor point to the head,
+ * then follows live events indefinitely — the iterator does NOT end on its
+ * own; terminate it with {@see stop()} (or abandon it, which closes the
+ * transport on destruction).
+ *
+ * The server confirms the subscription before the first event: `id()` returns
+ * the server-assigned subscription id (empty string until confirmed).
+ *
+ * The log marker sentinels the server interleaves (caught-up/fell-behind,
+ * and checkpoints on filtered `$all` subscriptions) are handled by the
+ * transport and NOT yielded — callers see only real events. v0.3 keeps the
+ * sentinels transport-internal: no automatic fell-behind resume from the
+ * last checkpoint yet (deferred capability — see product-spec).
+ */
+interface CatchupSubscription extends \IteratorAggregate
+{
+    /**
+     * The server-assigned subscription id (RFC 4122 UUID string). Empty until
+     * the server confirms the subscription (before the first event arrives).
+     */
+    public function id(): string;
+
+    /**
+     * @return \Generator<int, ResolvedEvent, void, null>
+     * @throws Exception\KurrentException on transport failure
+     */
+    public function getIterator(): \Generator;
+
+    /**
+     * Terminate the subscription: the pending read is cancelled, the iterator
+     * finishes cleanly, and the transport closes. Idempotent.
+     */
+    public function stop(): void;
+}
