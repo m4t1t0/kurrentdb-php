@@ -73,6 +73,10 @@ _Avoid_: adding these methods to the frozen `KurrentClientInterface`
 **CatchupSubscription**:
 The live handle: an `IteratorAggregate` yielding `ResolvedEvent`s (historical replay, then live) that never ends on its own — `stop()` is the terminator. Single-use: a second `getIterator()` throws (re-iterating would silently double-deliver every event).
 
+**TLS posture**:
+`Tls=true` is verified-by-default TLS (SNI = target host); `TlsVerifyCert=false` is the explicit opt-out for untrusted dev servers (no CA file allowed alongside); `TlsCaFile` pins a CA bundle for private PKIs (must exist at parse — fail fast). The harness's auth server uses the committed test PKI (tests/tls/).
+_Avoid_: "insecure mode" for TlsVerifyCert=false (it disables VERIFICATION only, not TLS)
+
 **SubscribeOptions**:
 The catch-up anchor value object: `SubscribeOptions::stream($revision, ...)` / `::all($position, ...)`, `fromEnd` (live-only), `resolveLinks`, `filter`. THE WIRE NAME COLLIDES: the proto's `ReadReq.Options.SubscriptionOptions` is a DIFFERENT thing (the count_option oneof member that switches the read into subscription mode).
 _Avoid_: "SubscriptionOptions" for the contract VO; "subscribe options" ambiguity between the two

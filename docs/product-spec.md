@@ -106,14 +106,13 @@ and `<gh-handle>/kurrentdb-client`, built around the
   note above.
 - **v0.3 (in progress)**: catch-up subscriptions as capability interfaces
   (`CatchupSubscribable`/`CatchupSubscription`/`SubscribeOptions` — ADR-0004's
-  post-freeze additions), server-side-filtered `$all` included, and the
-  `authorization: Basic …` header from `kurrentdb://` credentials (wire-
-  verified; server ENFORCEMENT is only testable against a TLS server — dev
-  mode generates dev certs and plaintext-with-auth is not a server mode — so
-  the enforced acceptance test rides with the TLS work). Deferred to a
-  later capability: fell-behind resume from checkpoints (sentinels are
-  transport-handled today), TLS + server-enforced auth, then persistent
-  subscriptions (create/update/delete, ack/nack).
+  post-freeze additions), server-side-filtered `$all` included, the
+  `authorization: Basic …` header from `kurrentdb://` credentials, and TLS
+  (`Tls`/`TlsVerifyCert`/`TlsCaFile` — enforced-auth acceptance tests run
+  against the harness's production-mode server with the committed test PKI).
+  Deferred to a later capability: fell-behind resume from checkpoints
+  (sentinels are transport-handled today), cluster discovery/gossip, then
+  persistent subscriptions (create/update/delete, ack/nack).
 - **v1.0 (definition of done)**: core API parity with the Python
   `kurrentdbclient` — append with expected state, single-stream + `$all`
   reads, both subscription types, typed exceptions, blocking facade — plus
