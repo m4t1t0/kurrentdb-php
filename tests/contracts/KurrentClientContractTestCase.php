@@ -497,4 +497,212 @@ abstract class KurrentClientContractTestCase extends TestCase
 
         self::assertSame(['live'], $types, 'fromEnd skips the historical event, yields only the live one');
     }
+
+    // --- persistent subscriptions (v0.3 capability interfaces) ---------------
+
+    public function testPersistentGroupLifecycleCreateDeleteRecreate(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribable) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+
+        $client->createPersistentSubscription($stream, $group);
+        $client->deletePersistentSubscription($stream, $group);
+
+        // recreate after delete: the state (including parked messages) is gone
+        $client->createPersistentSubscription($stream, $group, \Kurrent\PersistentSubscriptionSettings::default());
+        $client->deletePersistentSubscription($stream, $group);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testCreateExistingGroupFailsLoudly(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribable) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->createPersistentSubscription($stream, $group);
+
+        try {
+            $client->createPersistentSubscription($stream, $group);
+            self::fail('creating an existing group must fail loudly (ALREADY_EXISTS)');
+        } catch (\Kurrent\Exception\KurrentException) {
+            $this->addToAssertionCount(1);
+        } finally {
+            $client->deletePersistentSubscription($stream, $group);
+        }
+    }
+
+    public function testPersistentSubscriptionDeliversThenAcks(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribable) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->append($stream, [
+            \Kurrent\EventData::json('p1', []),
+            \Kurrent\EventData::json('p2', []),
+        ], ExpectedStreamState::NoStream);
+        // startFrom 0 = replay the historical events (default anchor = END)
+        $client->createPersistentSubscription($stream, $group, new \Kurrent\PersistentSubscriptionSettings(startFrom: 0));
+
+        $sub = $client->subscribeToPersistent($stream, $group);
+        $appender = \Amp\async(function () use ($stream): void {
+            \Amp\delay(0.5);
+            $this->createClient()->append($stream, [\Kurrent\EventData::json('p3', [])], 1);
+        });
+
+        $types = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $types[] = $resolved->eventType;
+            $sub->ack($resolved);
+            if (\count($types) >= 3) {
+                $sub->stop();
+                break;
+            }
+        }
+        $appender->await();
+
+        self::assertSame(['p1', 'p2', 'p3'], $types, 'group assignment order, historical + live');
+        self::assertNotSame('', $sub->id(), 'the server confirms the subscription with a correlation id');
+        $client->deletePersistentSubscription($stream, $group);
+    }
+
+    public function testPersistentSubscriptionNackRetriesRedelivers(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribable) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->append($stream, [\Kurrent\EventData::json('r1', [])], ExpectedStreamState::NoStream);
+        // short message timeout: the nacked event comes back fast
+        $client->createPersistentSubscription($stream, $group, new \Kurrent\PersistentSubscriptionSettings(startFrom: 0, messageTimeoutMs: 300, maxRetryCount: 3));
+
+        $sub = $client->subscribeToPersistent($stream, $group);
+        $deliveries = 0;
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $deliveries++;
+            if ($deliveries === 1) {
+                $sub->nack($resolved, \Kurrent\NackAction::Retry, 'not ready yet');
+                continue;
+            }
+            $sub->ack($resolved);
+            $sub->stop();
+            break;
+        }
+
+        self::assertSame(2, $deliveries, 'a nacked (Retry) event is redelivered');
+        $client->deletePersistentSubscription($stream, $group);
+    }
+
+    public function testDefaultGroupAnchorSkipsHistoricalEvents(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribable) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->append($stream, [\Kurrent\EventData::json('before', [])], ExpectedStreamState::NoStream);
+        // default settings: the group anchors at the END of the stream (the
+        // official default) — the pre-create event must NOT be delivered
+        $client->createPersistentSubscription($stream, $group);
+
+        $sub = $client->subscribeToPersistent($stream, $group);
+        $appender = \Amp\async(function () use ($stream): void {
+            \Amp\delay(0.5);
+            $this->createClient()->append($stream, [\Kurrent\EventData::json('after', [])], 0);
+        });
+
+        $types = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $types[] = $resolved->eventType;
+            $sub->ack($resolved);
+            $sub->stop();
+            break;
+        }
+        $appender->await();
+
+        self::assertSame(['after'], $types, 'default anchor = END of stream: only NEW events are delivered');
+        $client->deletePersistentSubscription($stream, $group);
+    }
+
+    public function testSubscribeToNonexistentGroupFailsLoudly(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribable) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription capability yet');
+        }
+
+        // the subscription is LAZY (the request fires on first iteration) —
+        // the NOT_FOUND surfaces when the consumer starts, not at handle build
+        $sub = $client->subscribeToPersistent($this->newStreamName(), 'group-' . \bin2hex(\random_bytes(4)));
+
+        try {
+            foreach ($sub as $resolved) {
+                \assert($resolved instanceof \Kurrent\ResolvedEvent);
+                self::fail('subscribing to a nonexistent group must fail loudly (server answers NOT_FOUND)');
+            }
+            self::fail('the iterator must end with the NOT_FOUND failure');
+        } catch (\Kurrent\Exception\KurrentException $exception) {
+            // wire fact (§5.9): the server's exception trailer here is
+            // `persistent-subscription-does-not-exist` — the catch-all
+            // carries it; no dedicated frozen exception type exists
+            self::assertStringContainsString('persistent-subscription-does-not-exist', $exception->getMessage());
+        }
+    }
+
+    public function testPersistentSubscriptionStopsCleanly(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribable) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->append($stream, [\Kurrent\EventData::json('s1', [])], ExpectedStreamState::NoStream);
+        $client->createPersistentSubscription($stream, $group, new \Kurrent\PersistentSubscriptionSettings(startFrom: 0));
+
+        $sub = $client->subscribeToPersistent($stream, $group);
+        $types = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $types[] = $resolved->eventType;
+            $sub->ack($resolved);
+            $sub->stop();
+        }
+
+        self::assertSame(['s1'], $types, 'stop() inside the loop ends the iteration cleanly');
+        $client->deletePersistentSubscription($stream, $group);
+    }
 }
