@@ -77,6 +77,33 @@ The live handle: an `IteratorAggregate` yielding `ResolvedEvent`s (historical re
 `Tls=true` is verified-by-default TLS (SNI = target host); `TlsVerifyCert=false` is the explicit opt-out for untrusted dev servers (no CA file allowed alongside); `TlsCaFile` pins a CA bundle for private PKIs (must exist at parse — fail fast). The harness's auth server uses the committed test PKI (tests/tls/).
 _Avoid_: "insecure mode" for TlsVerifyCert=false (it disables VERIFICATION only, not TLS)
 
+**PersistentSubscribable**:
+The post-freeze capability interface for server-managed groups:
+create/update/delete a group on a stream, and `subscribeToPersistent` for a
+consumer. v0.3 is STREAM-based groups only (`$all` groups are a later
+addition).
+_Avoid_: calling the group a "subscription" (the subscription is the
+consumer's connection to the group)
+
+**Persistent group**:
+A server-managed competing-consumer group: it owns checkpoints, redelivery
+and consumer distribution. Created with settings that MUST ride in full
+(sparse settings arrive as proto3 zeros and the server rejects them);
+default anchor is the END of the stream.
+_Avoid_: "checkpoint file" (state is server-internal)
+
+**Ack / Nack**:
+The consumer's explicit delivery decision on a persistent subscription —
+frames flowing UPSTREAM on the read exchange. `ack` moves the group past the
+event; `nack` redelivers per `NackAction` (Park / Retry / Skip / Stop). An
+unacked event comes back after the group's message timeout.
+_Avoid_: treating delivery as acknowledged (at-least-once delivery: an
+unacked event IS redelivered)
+
+**Parked message**:
+An event the group gave up on (max retries reached, or nacked Park); it
+stays server-side for manual replay (`ReplayParked` — a later capability).
+
 **SubscribeOptions**:
 The catch-up anchor value object: `SubscribeOptions::stream($revision, ...)` / `::all($position, ...)`, `fromEnd` (live-only), `resolveLinks`, `filter`. THE WIRE NAME COLLIDES: the proto's `ReadReq.Options.SubscriptionOptions` is a DIFFERENT thing (the count_option oneof member that switches the read into subscription mode).
 _Avoid_: "SubscriptionOptions" for the contract VO; "subscribe options" ambiguity between the two
