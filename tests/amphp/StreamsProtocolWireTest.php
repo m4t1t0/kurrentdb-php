@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KurrentDbTests\Amphp;
 
 use Kurrent\Amphp\Protobuf;
+use Event_store\Client\Streams\ReadResp;
 use Kurrent\Amphp\StreamsProtocol;
 use Kurrent\ReadFilter;
 use Kurrent\ReadFilterKind;
@@ -93,6 +94,24 @@ final class StreamsProtocolWireTest extends TestCase
         $hexOff = \bin2hex(StreamsProtocol::readReq('orders-42', 10));
         self::assertStringNotContainsString('2001', $hexOff, 'resolve_links=false stays omitted');
     }
+    public function testFellBehindSentinelCarriesResumeAnchors(): void
+    {
+        // hand-build the sentinel the server sends when a subscription drops
+        // back into catchup mode — both resume anchors must survive the parse
+        $resp = new ReadResp();
+        $fellBehind = new ReadResp\FellBehind();
+        $fellBehind->setStreamRevision(42);
+        $fellBehind->setPosition((new ReadResp\Position())
+            ->setCommitPosition(1000)
+            ->setPreparePosition(990));
+        $resp->setFellBehind($fellBehind);
+
+        $parsed = StreamsProtocol::parseReadResponse($resp->serializeToString());
+        self::assertSame('fell_behind', $parsed['type']);
+        self::assertSame(42, $parsed['stream_revision'], 'stream-subscription resume anchor (FellBehind field 2)');
+        self::assertSame(['commit' => 1000, 'prepare' => 990], $parsed['position'], '$all resume anchor (FellBehind field 3)');
+    }
+
     public function testSubscriptionModeSwapsCountForSubscriptionOptions(): void
     {
         // v0.3 pin: subscription mode switches the count_option oneof from

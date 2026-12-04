@@ -60,6 +60,49 @@ final class ConnectionDetailsTest extends TestCase
         self::assertSame('host', $details->host);
     }
 
+    // --- v0.3 cluster discovery: seeds + nodePreference -----------------------
+
+    public function testMultipleSeedsParseInOrder(): void
+    {
+        $details = ConnectionDetails::parse('kurrentdb://node-a:2113,node-b,node-c:2114?Tls=false');
+
+        self::assertSame([
+            ['host' => 'node-a', 'port' => 2113],
+            ['host' => 'node-b', 'port' => 2113],
+            ['host' => 'node-c', 'port' => 2114],
+        ], $details->seeds);
+        self::assertSame('node-a', $details->host, 'the first seed stays the fallback authority');
+        self::assertTrue($details->needsDiscovery());
+        self::assertFalse(ConnectionDetails::parse('kurrentdb://node-a?Tls=false')->needsDiscovery());
+    }
+
+    public function testEmptySeedRejectsLoudly(): void
+    {
+        try {
+            ConnectionDetails::parse('kurrentdb://node-a,,node-b?Tls=false');
+            self::fail('an empty seed must reject loudly (a seed between commas is missing)');
+        } catch (KurrentException $exception) {
+            self::assertStringContainsString('empty target', $exception->getMessage());
+        }
+    }
+
+    public function testNodePreferenceParsesStrictly(): void
+    {
+        self::assertSame('leader', ConnectionDetails::parse('kurrentdb://node-a?Tls=false')->nodePreference);
+        foreach (['follower', 'random', 'readonlyreplica'] as $preference) {
+            $details = ConnectionDetails::parse("kurrentdb://node-a?Tls=false&nodePreference=$preference");
+            self::assertSame($preference, $details->nodePreference);
+            self::assertTrue($details->needsDiscovery(), "an explicit nodePreference implies discovery ($preference)");
+        }
+
+        try {
+            ConnectionDetails::parse('kurrentdb://node-a?Tls=false&nodePreference=any');
+            self::fail('unrecognized nodePreference must reject loudly');
+        } catch (KurrentException $exception) {
+            self::assertStringContainsString('nodePreference', $exception->getMessage());
+        }
+    }
+
     // --- v0.3 auth: the credential becomes the authorization header ----------
 
     public function testAuthorizationHeaderEncodesBasicCredentials(): void

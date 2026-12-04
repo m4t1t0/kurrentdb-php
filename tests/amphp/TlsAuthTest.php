@@ -80,6 +80,42 @@ final class TlsAuthTest extends TestCase
         self::assertGreaterThan(0, $commit);
     }
 
+    public function testClusterDiscoveryGossipPicksTheHealthySeed(): void
+    {
+        // two seeds: a BOGUS host (unreachable — gossip fails, falls through)
+        // and the real one (answers gossip with itself as Leader). Discovery
+        // must bind to the real node and the client must work end-to-end.
+        $client = new AmphpKurrentClient('kurrentdb://bogus-cluster-host,kurrentdb:2113?Tls=false');
+        $stream = 'discovery-' . \bin2hex(\random_bytes(4));
+
+        $commit = $client->append($stream, [\Kurrent\EventData::json('discovered', [])], ExpectedStreamState::NoStream);
+        self::assertGreaterThan(0, $commit);
+        self::assertSame(0, $client->currentVersion($stream), 'reads bind to the gossip-discovered node');
+    }
+
+    public function testNodePreferenceLeaderOnASingleNodeWorks(): void
+    {
+        // nodePreference=leader implies gossip discovery even on one seed —
+        // the single harness node answers gossip with itself (Leader, alive)
+        $client = new AmphpKurrentClient('kurrentdb://kurrentdb:2113?Tls=false&nodePreference=leader');
+        $stream = 'discovery-' . \bin2hex(\random_bytes(4));
+
+        $commit = $client->append($stream, [\Kurrent\EventData::json('preferred', [])], ExpectedStreamState::NoStream);
+        self::assertGreaterThan(0, $commit);
+    }
+
+    public function testAllUnreachableSeedsFailLoudly(): void
+    {
+        $client = new AmphpKurrentClient('kurrentdb://bogus-one,bogus-two:2113?Tls=false');
+
+        try {
+            $client->currentVersion('discovery-probe');
+            self::fail('discovery with zero reachable seeds must fail loudly');
+        } catch (\Kurrent\Exception\ServiceUnavailableException $exception) {
+            self::assertStringContainsString('discovery failed', $exception->getMessage());
+        }
+    }
+
     public function testTlsAgainstPlaintextServerFailsLoudly(): void
     {
         // the INSECURE server speaks plaintext HTTP/2 with no TLS handshake:
