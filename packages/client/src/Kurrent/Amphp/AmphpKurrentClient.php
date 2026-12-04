@@ -57,6 +57,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     private bool $serverReady = false;
     private null|string $authority = null; // resolved by gossip discovery; null = the connection string's first seed
     private bool $discovering = false; // re-entrancy guard: discovery probes grpcAt, which would ensureServerReady() -> discover() -> ...
+    private null|\Amp\Future $discoveryDone = null; // concurrent coroutines await the in-flight discovery instead of racing it
 
     private ConnectionDetails $connection;
 
@@ -161,7 +162,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $options,
         );
 
-        return yield from $this->streamFrames($response, $readOptions->filter);
+        // server-side filters are applied to the LINK envelope by the server;
+        // the client-side belt would double-filter resolved events — belt off
+        // whenever the server filtered
+        return yield from $this->streamFrames($response, $readOptions->filter, $readOptions->filter === null);
     }
 
     public function deleteStream(string $stream, int|ExpectedStreamState $expected, ?CallOptions $options = null): void
@@ -476,7 +480,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                 foreach (Protobuf::grpcFrames(self::bodyChunks($response, $token)) as $payload) {
                     $parsed = PersistentSubscriptionsProtocol::parseReadResponse($payload);
                     $event = ($parsed['type'] === 'event' && isset($parsed['event']))
-                        ? $this->resolvedEvent($parsed['event'])
+                        ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null) // the link envelope rides for correct acks
                         : null;
                     if ($event !== null) {
                         yield $event;
@@ -543,7 +547,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             fn (null|int $resume): string => StreamsProtocol::readReq(
                 $stream,
                 0, // count is unused in subscription mode (count_option carries SubscriptionOptions)
-                $resume ?? $from, // a fell-behind resume RE-anchors at the checkpoint revision
+                $resume ?? $from, // a fell-behind resume RE-anchors at the checkpoint revision (null = original anchor)
                 backwards: false, // catch-up subscriptions are forwards-only
                 resolveLinks: $subscribeOptions->resolveLinks,
                 subscription: true,
@@ -601,16 +605,24 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         $pump = function () use ($requestFactory, $filter, $options, $subscription, $token, $cancellation, $clientSideBelt): \Generator {
             // fell-behind resume state: null = the initial anchor; after a
             // fell-behind the read RE-ANCHORS at the checkpoint (sentinel-
-            // carried, or the last delivered event)
+            // carried, or the last delivered event). The re-anchor budget
+            // bounds a hostile server that keeps a subscription falling
+            // behind (an unbounded re-request loop would be a client DoS).
             $resumeStream = null;
             $resumeAll = null;
+            $reanchors = 0;
             $lastStreamRevision = null;
             $lastPosition = null;
 
             while (true) { // one iteration per exchange — a fell-behind starts the next
                 $response = null;
                 try {
-                    $response = $this->grpc(self::path('Streams', 'Read'), [Protobuf::grpcFrame($requestFactory($resumeStream, $resumeAll))], $options, $token, streaming: true);
+                    // per-axis resume: the $all factory takes [commit, prepare],
+                    // the stream factory takes a revision (null = original anchor)
+                    $frame = Protobuf::grpcFrame($resumeAll === null
+                        ? $requestFactory($resumeStream)
+                        : $requestFactory($resumeAll));
+                    $response = $this->grpc(self::path('Streams', 'Read'), [$frame], $options, $token, streaming: true);
                     foreach (Protobuf::grpcFrames(self::bodyChunks($response, $token)) as $payload) {
                         $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
                         $event = ($parsed['type'] === 'event' && isset($parsed['event']))
@@ -642,7 +654,9 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         };
 
                         // a fell-behind sentinel carries the RESUME checkpoint —
-                        // prefer it, fall back to the last delivered event
+                        // prefer it, fall back to the last delivered event; the
+                        // re-anchor budget turns a hostile endless fell-behind
+                        // loop into a typed failure instead of a client DoS
                         if (($parsed['type'] ?? null) === 'fell_behind') {
                             if (isset($parsed['stream_revision'])) {
                                 $resumeStream = (int) $parsed['stream_revision'];
@@ -650,11 +664,22 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                             } elseif (isset($parsed['position'])) {
                                 $resumeAll = [(int) $parsed['position']['commit'], (int) $parsed['position']['prepare']];
                                 $resumeStream = null;
-                            } else {
+                            } elseif ($lastPosition !== null) {
                                 $resumeAll = [$lastPosition->commitPosition, $lastPosition->preparePosition];
+                                $resumeStream = null;
+                            } elseif ($lastStreamRevision !== null) {
                                 $resumeStream = $lastStreamRevision;
+                                $resumeAll = null;
                             }
-                            break; // abandon this exchange — the while restarts the read
+                            // no anchor at all: keep streaming from where the
+                            // server re-synced itself (the sentinel means the
+                            // server is already catching up)
+                            $reanchors >= 10 && throw new KurrentException(
+                                'subscription fell behind too many times (10 re-anchors) — the server cannot keep up',
+                            );
+                            $reanchors++;
+                            \Amp\delay(0.1); // back off before the re-anchor exchange
+                            continue 2; // abandon this exchange — the while restarts the read
                         }
                     }
 
@@ -731,7 +756,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         if (!$streaming) {
             $request->setHeader('grpc-timeout', ($timeoutMs * 1000) . 'u'); // a live subscription must not carry a server-side deadline
         }
-        $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.1');
+        $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.3');
         // v0.3 auth: `authorization: Basic <base64(user:pass)>` from the URI's
         // userinfo (ConnectionDetails guards the secret; null = anonymous)
         if (($authorization = $this->connection->authorizationHeader()) !== null) {
@@ -912,12 +937,26 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             // not exist yet) nor a re-entrant discover() (infinite recursion)
             return;
         }
-        if ($this->connection->needsDiscovery()) {
-            $this->discovering = true;
+        if ($this->discoveryDone !== null) {
+            // a CONCURRENT call raced the in-flight discovery: await it —
+            // proceeding now would target the pre-discovery (first-seed)
+            // authority, which may be a non-leader node
             try {
-                $this->discover();
-            } finally {
+                $this->discoveryDone->await();
+            } catch (\Throwable) {
+                // discovery failed: fall through to the health loop, which
+                // reports the failure with its own message
+            }
+        }
+        if ($this->connection->needsDiscovery() && $this->discoveryDone === null && !$this->serverReady) {
+            $this->discovering = true;
+            $this->discoveryDone = \Amp\async(fn () => $this->discover())->finally(function () {
                 $this->discovering = false;
+            });
+            try {
+                $this->discoveryDone->await();
+            } finally {
+                $this->discoveryDone = null;
             }
         }
         $attempts = 0;

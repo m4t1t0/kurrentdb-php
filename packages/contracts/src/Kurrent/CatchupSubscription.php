@@ -31,8 +31,12 @@ interface CatchupSubscription extends \IteratorAggregate
     public function id(): string;
 
     /**
+     * SINGLE-USE: a second `getIterator()` throws \LogicException
+     * (re-iterating would silently double-deliver every event).
+     *
      * @return \Generator<int, ResolvedEvent, void, null>
      * @throws Exception\KurrentException on transport failure
+     * @throws \LogicException on a second iteration
      */
     public function getIterator(): \Generator;
 

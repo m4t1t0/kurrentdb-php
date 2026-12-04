@@ -20,14 +20,14 @@ namespace Kurrent;
  * implementation already knows the stream). The server REQUIRES the search
  * window for the `$all` server-side filter — handled by the implementation.
  */
-final class SubscribeOptions
+final readonly class SubscribeOptions
 {
     private function __construct(
-        public readonly null|int $streamRevision,
-        public readonly null|Position $allPosition,
-        public readonly bool $fromEnd = false,
-        public readonly bool $resolveLinks = false,
-        public readonly null|ReadFilter $filter = null,
+        public null|int $streamRevision,
+        public null|Position $allPosition,
+        public bool $fromEnd = false,
+        public bool $resolveLinks = false,
+        public null|ReadFilter $filter = null,
     ) {}
 
     /**

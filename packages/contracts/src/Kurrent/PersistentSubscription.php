@@ -27,8 +27,12 @@ interface PersistentSubscription extends \IteratorAggregate
     public function id(): string;
 
     /**
+     * SINGLE-USE: a second `getIterator()` throws \LogicException
+     * (re-iterating would re-enter the group as a second consumer).
+     *
      * @return \Generator<int, ResolvedEvent, void, null>
      * @throws Exception\KurrentException on transport failure
+     * @throws \LogicException on a second iteration
      */
     public function getIterator(): \Generator;
 

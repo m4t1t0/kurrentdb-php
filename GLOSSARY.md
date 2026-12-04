@@ -83,6 +83,20 @@ The connection string's `nodePreference` (`leader` default | `follower` |
 and in what order. Read-only states qualify only for `readonlyreplica`.
 _Avoid_: reading it as a per-call routing knob (it is a connect-time choice)
 
+**Authority**:
+The `host:port` (IPv6 re-bracketed) a gRPC request targets — gossip-discovered
+and health-verified, or the first seed when discovery is off. Resolved AFTER
+readiness so discovery can bind it.
+_Avoid_: "endpoint URL" (the scheme lives separately in the client)
+
+**Client-side belt**:
+The client's re-application of a filter on delivered events — the PRIMARY
+filter for single-stream reads/subscriptions (the server filters nothing),
+but deliberately OFF for server-side-filtered `$all` reads/subscriptions
+(the server filtered on the LINK envelope; re-filtering resolved events
+could drop delivered ones).
+_Avoid_: applying it "for safety" where the server already filtered
+
 **Seed**:
 A connection-string target used to bootstrap discovery (comma-separated);
 the first seed is the fallback authority when gossip is unavailable.

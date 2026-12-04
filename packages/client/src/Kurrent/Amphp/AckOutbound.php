@@ -24,6 +24,9 @@ final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableS
 
     private bool $closed = false;
 
+    /** @var list<\Closure> */
+    private array $closeCallbacks = [];
+
     public function __construct(private readonly string $firstFrame)
     {
         $this->buffer[] = $firstFrame;
@@ -67,6 +70,9 @@ final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableS
     {
         $this->closed = true;
         $this->drain();
+        while (($callback = \array_shift($this->closeCallbacks)) !== null) {
+            $callback();
+        }
     }
 
     public function isClosed(): bool
@@ -89,8 +95,9 @@ final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableS
 
     public function onClose(\Closure $onClose): void
     {
-        // the pump's finally drives termination directly; no close callbacks
-        // to track (the amphp body layer calls close() itself at EOF anyway)
+        // register; fires on close() (amphp's Closable contract — a no-op
+        // registration would silently drop the body layer's cleanup hooks)
+        $this->closeCallbacks[] = $onClose;
     }
 
     private function drain(): void

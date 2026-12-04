@@ -42,8 +42,12 @@ interface PersistentSubscribable
      * Subscribe this consumer to a group. The returned handle yields the
      * events assigned to this consumer; ack/nack them explicitly.
      *
-     * @throws Exception\KurrentException if the group does not exist (server
-     *         answers NOT_FOUND)
+     * The subscription is LAZY — the request fires on first iteration, so a
+     * missing group surfaces THERE (the server answers
+     * `persistent-subscription-does-not-exist`; the catch-all carries it).
+     *
+     * @throws Exception\KurrentException on transport failure (from
+     *         `getIterator()`)
      */
     public function subscribeToPersistent(string $stream, string $group, ?CallOptions $options = null): PersistentSubscription;
 }

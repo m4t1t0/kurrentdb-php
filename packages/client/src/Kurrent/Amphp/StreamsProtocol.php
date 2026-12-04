@@ -261,7 +261,12 @@ final class StreamsProtocol
     public static function parseAppendResponse(string $msg): array
     {
         $resp = new AppendResp();
-        $resp->mergeFromString($msg);
+        try {
+            $resp->mergeFromString($msg);
+        } catch (\Exception $error) {
+            // server bytes, untyped by contract (same wrap as parseReadResponse)
+            throw new KurrentException('malformed AppendResp frame', 0, $error);
+        }
 
         $out = ['result' => null, 'current_revision' => null, 'position' => null, 'current' => null, 'expected' => null];
         $success = $resp->getSuccess();
@@ -313,7 +318,7 @@ final class StreamsProtocol
      * subscription_confirmation=2 (carries subscription_id), checkpoint=3,
      * stream_not_found=4, caught_up=8, fell_behind=9 (the last two carry
      * their own resume checkpoint: stream_revision=2 / position=3 inside
-     * their messages — needed by a future fell-behind resume).
+     * their messages — the resume anchors the pump re-anchors from).
      *
      * @return array{
      *     type:'event'|'confirmation'|'checkpoint'|'stream_not_found'|'caught_up'|'fell_behind'|'unknown',

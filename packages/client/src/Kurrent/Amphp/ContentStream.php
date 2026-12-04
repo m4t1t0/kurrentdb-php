@@ -17,6 +17,9 @@ final class ContentStream implements \IteratorAggregate, \Amp\ByteStream\Readabl
     private int $chunkIndex = -1;
     private bool $closed = false;
 
+    /** @var list<\Closure> */
+    private array $closeCallbacks = [];
+
     /** @param list<string> $chunks */
     public function __construct(array $chunks)
     {
@@ -40,6 +43,9 @@ final class ContentStream implements \IteratorAggregate, \Amp\ByteStream\Readabl
     public function close(): void
     {
         $this->closed = true;
+        while (($callback = \array_shift($this->closeCallbacks)) !== null) {
+            $callback();
+        }
     }
 
     public function isClosed(): bool
@@ -54,6 +60,8 @@ final class ContentStream implements \IteratorAggregate, \Amp\ByteStream\Readabl
 
     public function onClose(\Closure $onClose): void
     {
-        $onClose();
+        // register (never fire at registration): the callbacks run on close()
+        // — a fixed array, the body has no other close observers
+        $this->closeCallbacks[] = $onClose;
     }
 }

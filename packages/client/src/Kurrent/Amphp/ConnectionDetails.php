@@ -100,7 +100,7 @@ final class ConnectionDetails
     public static function parse(#[\SensitiveParameter] string $uri): self
     {
         if (!\str_starts_with($uri, 'kurrentdb://')) {
-            throw new KurrentException(\sprintf('Only kurrentdb:// uris are supported in v0.1 (got a %d-character string)', \strlen($uri)));
+            throw new KurrentException(\sprintf('Only kurrentdb:// uris are supported (got a %d-character string)', \strlen($uri)));
         }
         $rest = \substr($uri, \strlen('kurrentdb://'));
         $queryPos = \strpos($rest, '?');
@@ -189,8 +189,9 @@ final class ConnectionDetails
             } elseif (\strcasecmp((string) $key, 'TlsCaFile') === 0) {
                 $caFile = self::caFile((string) $value);
             }
-            // KeepAlive* / NodePreference / cluster discovery etc. stay
-            // parsed-and-ignored (documented deferrals, their own work packages)
+            // KeepAlive* / cluster discovery via DNS (+discover://) etc. stay
+            // parsed-and-ignored (documented deferrals; NodePreference IS parsed
+            // — it drives gossip discovery)
         }
 
         // fail-loud contradictions: a CA that would never be consulted, or a

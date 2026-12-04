@@ -82,8 +82,8 @@ final class GossipProtocol
      *
      * VNodeState ranking (gossip.proto): the read-only states are excluded
      * UNLESS the preference asks for them; dead members never qualify.
-     * Known-good states only — unknown enum values (newer servers) fall to
-     * the end rather than crashing discovery.
+     * UNKNOWN enum values (newer servers) are excluded as well — discovery
+     * would rather return nothing than bind to a state it cannot judge.
      *
      * @param list<array{state:int,alive:bool,address:string,port:int}> $members
      * @return list<string> `host:port` authorities, best first
@@ -112,8 +112,24 @@ final class GossipProtocol
 
         $authorities = [];
         foreach ($candidates as $candidate) {
-            if ($candidate['address'] !== '' && $candidate['port'] > 0) {
-                $authorities[] = $candidate['address'] . ':' . $candidate['port'];
+            if ($candidate['address'] === '' || $candidate['port'] < 1 || $candidate['port'] > 65535) {
+                continue;
+            }
+            // the address is SERVER-CONTROLLED (gossip bytes) and flows into
+            // request URLs AND carries the connection credential — validate it
+            // like the redirect host: a bare host or bracketed IPv6 literal,
+            // never userinfo/path/scheme smuggle (no '@', '/', ':', controls)
+            $host = $candidate['address'];
+            $host === \trim($host, " \t\r\n\0\x0b") || throw new KurrentException('gossip member address contains whitespace');
+            \strpbrk($host, '@/\\') === false || throw new KurrentException(\sprintf('gossip member address is not a bare host (a %d-byte string)', \strlen($host)));
+            if (\str_contains($host, ':')) { // IPv6 literal — bracket it for URL use
+                (\str_starts_with($host, '[') && \str_ends_with($host, ']')) || throw new KurrentException('unbracketed IPv6 gossip member address');
+                $host = \trim($host, '[]');
+                \filter_var($host, \FILTER_VALIDATE_IP) || throw new KurrentException('malformed IPv6 gossip member address');
+                $authorities[] = '[' . $host . ']:' . $candidate['port'];
+            } else {
+                \filter_var($host, \FILTER_VALIDATE_DOMAIN, \FILTER_FLAG_HOSTNAME) || \filter_var($host, \FILTER_VALIDATE_IP) || throw new KurrentException(\sprintf('gossip member address is not a valid hostname (a %d-byte string)', \strlen($host)));
+                $authorities[] = $host . ':' . $candidate['port'];
             }
         }
 

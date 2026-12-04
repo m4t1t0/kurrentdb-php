@@ -143,7 +143,15 @@ final class PersistentSubscriptionsProtocol
             return ['type' => 'unknown'];
         }
 
-        return ['type' => 'event', 'event' => self::parseRecordedEvent($readEvent->getEvent())];
+        $parsed = ['type' => 'event', 'event' => self::parseRecordedEvent($readEvent->getEvent())];
+        // the $> link's OWN envelope: when the group delivers a resolved link,
+        // the ACK/NACK correlation id is the LINK's id (the event the group
+        // tracks) — the handle must ack the link, not the resolved target
+        if ($readEvent->getLink() !== null) {
+            $parsed['link'] = self::parseRecordedEvent($readEvent->getLink());
+        }
+
+        return $parsed;
     }
 
     /**

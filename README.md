@@ -5,9 +5,9 @@ amphp's async HTTP/2 client, using **no PHP extensions, nothing to compile,
 no custom binary**. Installable from any PHP 8.4/8.5 runtime with Composer.
 
 > 🚧 **Early development.** The frozen contracts package is tagged
-> [`contracts/v1.0.0`](https://github.com/m4t1t0/kurrentdb-php/releases); the amphp client
-> implements the full frozen core (v0.2). Nothing is on Packagist yet — see
-> [Status](#status).
+> [`contracts/v1.0.1`](https://github.com/m4t1t0/kurrentdb-php/releases); the amphp client
+> implements the full frozen core plus the v0.3 capabilities (both
+> subscription types, Basic auth, TLS, cluster discovery). See [Status](#status).
 
 ## Why
 
@@ -30,7 +30,7 @@ as the first step, not researching it.
 | Package | Version | Surface | Notes |
 |---|---|---|---|
 | `m4t1t0/kurrentdb-contracts` | **1.0.0** (tagged) | frozen: `KurrentClientInterface`, value objects, `ExpectedStreamState`, typed exceptions | implementation-free; other transports may implement it |
-| `m4t1t0/kurrentdb-client` | **v0.2** (in-repo, CI-green) | the FULL frozen core — append, eager + lazy reads (`$all` incl.), delete, tombstone, version/position probes, server-side `$all` filters, `$>`-link pairing, rich-status typed exceptions | validated against a real KurrentDB via the docker-compose harness |
+| `m4t1t0/kurrentdb-client` | **v0.3** (in-repo, CI-green) | the FULL frozen core — append, eager + lazy reads (`$all` incl.), delete, tombstone, version/position probes, server-side `$all` filters, `$>`-link pairing, rich-status typed exceptions — PLUS the v0.3 capabilities: catch-up subscriptions (`CatchupSubscribable`), persistent subscription groups with ack/nack (`PersistentSubscribable`), `authorization: Basic` from the URI, TLS (`Tls`/`TlsVerifyCert`/`TlsCaFile`), gossip cluster discovery with `nodePreference`, fell-behind resume | validated against a real KurrentDB via the docker-compose harness |
 
 The interface is **frozen** (ADR-0005): later additions are separate
 capability interfaces (subscriptions, stream-metadata management) that any

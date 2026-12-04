@@ -68,12 +68,22 @@ final class AmphpPersistentSubscription implements PersistentSubscription
 
     public function ack(ResolvedEvent $event): void
     {
-        $this->outbound->push(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::ackReq($this->correlationId(), $event->eventId)));
+        $this->outbound->push(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::ackReq($this->correlationId(), $this->deliveryId($event))));
     }
 
     public function nack(ResolvedEvent $event, NackAction $action, string $reason = ''): void
     {
-        $this->outbound->push(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::nackReq($this->correlationId(), $event->eventId, $action, $reason)));
+        $this->outbound->push(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::nackReq($this->correlationId(), $this->deliveryId($event), $action, $reason)));
+    }
+
+    /**
+     * The id the GROUP tracks for this delivery: a resolved `$>` delivery
+     * tracks the LINK's id — acking the resolved target's id would match
+     * nothing and the event would redeliver forever (checkpoints stall).
+     */
+    private function deliveryId(ResolvedEvent $event): string
+    {
+        return $event->link?->eventId ?? $event->eventId;
     }
 
     public function stop(): void

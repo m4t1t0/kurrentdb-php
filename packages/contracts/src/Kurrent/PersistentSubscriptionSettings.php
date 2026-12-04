@@ -17,7 +17,7 @@ namespace Kurrent;
  * The `$all`-group variant (CreateReq.Options.all, with its own filter axis)
  * is deliberately out of v0.3 scope: stream-based groups only.
  */
-final class PersistentSubscriptionSettings
+final readonly class PersistentSubscriptionSettings
 {
     /**
      * @param bool $resolveLinks resolve `$>` links to their target events
@@ -31,11 +31,11 @@ final class PersistentSubscriptionSettings
      *        which event
      */
     public function __construct(
-        public readonly bool $resolveLinks = false,
-        public readonly null|int $startFrom = null,
-        public readonly int $messageTimeoutMs = 30_000,
-        public readonly int $maxRetryCount = 10,
-        public readonly ConsumerStrategy $namedConsumerStrategy = ConsumerStrategy::RoundRobin,
+        public bool $resolveLinks = false,
+        public null|int $startFrom = null,
+        public int $messageTimeoutMs = 30_000,
+        public int $maxRetryCount = 10,
+        public ConsumerStrategy $namedConsumerStrategy = ConsumerStrategy::RoundRobin,
     ) {}
 
     public static function default(): self
