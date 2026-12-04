@@ -27,6 +27,9 @@ use Kurrent\Exception\StreamDeletedException;
 use Kurrent\Exception\UnsupportedOperationException;
 use Kurrent\KurrentClientInterface;
 use Kurrent\Position;
+use Kurrent\PersistentSubscribable;
+use Kurrent\PersistentSubscription;
+use Kurrent\PersistentSubscriptionSettings;
 use Kurrent\ReadFilter;
 use Kurrent\ReadFilterKind;
 use Kurrent\SubscribeOptions;
@@ -38,8 +41,9 @@ use Kurrent\ResolvedEvent;
  *
  * v0.3 implemented surface: the FULL frozen core — `append`, `readAll`,
  * `reader`, `readAllEvents`, `deleteStream`, `tombstoneStream`,
- * `currentVersion`, `globalCommitPosition` — plus the v0.3
- * {@see CatchupSubscribable} capability (catch-up subscriptions). No
+ * `currentVersion`, `globalCommitPosition` — plus the v0.3 capabilities
+ * {@see CatchupSubscribable} (catch-up subscriptions) and
+ * {@see PersistentSubscribable} (persistent subscription groups). No
  * {@see UnsupportedOperationException} remains on this implementation.
  *
  * gRPC over cleartext HTTP/2 (prior knowledge) via amphp/http-client 5.x —
@@ -47,7 +51,7 @@ use Kurrent\ResolvedEvent;
  * calls, one DATA chunk per frame + half-close, trailers carry the final
  * grpc-status, `requires-leader: true` on appends.
  */
-final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscribable
+final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscribable, PersistentSubscribable
 {
     private ?HttpClient $client = null;
     private bool $serverReady = false;
@@ -409,6 +413,116 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
     // --- subscriptions (v0.3 capability) ------------------------------------
 
+    public function createPersistentSubscription(string $stream, string $group, ?PersistentSubscriptionSettings $settings = null, ?CallOptions $options = null): void
+    {
+        $this->sync(function () use ($stream, $group, $settings, $options): void {
+            $context = \sprintf('create persistent subscription "%s/%s"', $stream, $group);
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('Create'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::createReq($stream, $group, $settings ?? PersistentSubscriptionSettings::default())),
+            ], $options);
+            $this->discardBody($response, $context);
+        });
+    }
+
+    public function updatePersistentSubscription(string $stream, string $group, PersistentSubscriptionSettings $settings, ?CallOptions $options = null): void
+    {
+        $this->sync(function () use ($stream, $group, $settings, $options): void {
+            $context = \sprintf('update persistent subscription "%s/%s"', $stream, $group);
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('Update'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::updateReq($stream, $group, $settings)),
+            ], $options);
+            $this->discardBody($response, $context);
+        });
+    }
+
+    public function deletePersistentSubscription(string $stream, string $group, ?CallOptions $options = null): void
+    {
+        $this->sync(function () use ($stream, $group, $options): void {
+            $context = \sprintf('delete persistent subscription "%s/%s"', $stream, $group);
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('Delete'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::deleteReq($stream, $group)),
+            ], $options);
+            $this->discardBody($response, $context);
+        });
+    }
+
+    /**
+     * A FRESH HttpClient per persistent subscription: the subscription's
+     * teardown RSTs a stream whose body writer may still be winding down —
+     * Kestrel answers that with a connection-wide GOAWAY, so the exchange
+     * must live on an EXPENDABLE connection (one per subscription; the
+     * shared pool stays clean for unary calls).
+     */
+    private function subscriptionHttpClient(): HttpClient
+    {
+        return $this->buildHttpClient(new DefaultConnectionFactory(
+            connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
+        ));
+    }
+
+    public function subscribeToPersistent(string $stream, string $group, ?CallOptions $options = null): PersistentSubscription
+    {
+        $cancellation = new DeferredCancellation();
+        $token = $cancellation->getCancellation();
+        $outbound = new AckOutbound(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readReq($stream, $group)));
+        $subscription = new AmphpPersistentSubscription($cancellation);
+
+        $pump = function () use ($stream, $group, $options, $subscription, $token, $cancellation, $outbound): \Generator {
+            $response = null;
+            try {
+                $response = $this->grpc(PersistentSubscriptionsProtocol::path('Read'), [], $options, $token, streaming: true, outbound: $outbound, client: $this->subscriptionHttpClient());
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response, $token)) as $payload) {
+                    $parsed = PersistentSubscriptionsProtocol::parseReadResponse($payload);
+                    $event = ($parsed['type'] === 'event' && isset($parsed['event']))
+                        ? $this->resolvedEvent($parsed['event'])
+                        : null;
+                    if ($event !== null) {
+                        yield $event;
+                        continue;
+                    }
+
+                    // control frames, dispatched explicitly — the persistent
+                    // ReadResp has no read sentinels (the GROUP owns
+                    // redelivery/checkpoints); unknown content is tolerated
+                    // for forward compatibility with newer servers
+                    match ($parsed['type'] ?? 'unknown') {
+                        'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
+                        'unknown' => null,
+                        default => throw new KurrentException('unexpected persistent ReadResp content type'),
+                    };
+                }
+                $this->assertCompleted($response, 'read persistent subscription');
+                throw new KurrentException('persistent subscription ended unexpectedly (the server closed the read stream)');
+            } catch (\Amp\CancelledException $error) {
+                // stop() is the ONLY sanctioned terminator; a cancellation
+                // from any other source is a transport failure, not a clean end
+                if (!$cancellation->isCancelled()) {
+                    throw new ServiceUnavailableException('persistent subscription read was cancelled unexpectedly', previous: $error);
+                }
+            } catch (TimeoutException $error) {
+                throw new DeadlineExceededException($error->getMessage(), previous: $error);
+            } catch (\Amp\Http\Client\HttpException $error) {
+                throw new ServiceUnavailableException($error->getMessage(), previous: $error);
+            } finally {
+                if ($response !== null) {
+                    $response->getBody()->close();
+                }
+                // EOF the outbound (half-close), then let the body writer
+                // finish BEFORE the RST: cancelling in the same tick leaves
+                // the writer's trailing END_STREAM arriving after the RST —
+                // a protocol violation the server answers with a GOAWAY
+                $outbound->close();
+                \Amp\delay(0); // one event-loop tick for the writer's EOF
+                $cancellation->cancel();
+            }
+        };
+
+        $subscription->setPump($pump, $outbound);
+
+        return $subscription;
+    }
+
+
     public function subscribeToStream(string $stream, ?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
     {
         $subscribeOptions ??= SubscribeOptions::stream();
@@ -548,6 +662,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      * Sends one gRPC request framed by $frames; returns the Response object
      * (headers only; body may still be streaming).
      *
+     * `$outbound` (set only for persistent subscriptions) replaces the fixed
+     * frames with a live body stream — ack/nack frames flow upstream while
+     * events stream down, and the exchange half-closes when that stream EOFs.
+     *
      * Two modes: unary-ish calls carry a `grpc-timeout` deadline from
      * `$options` (CallOptions::timeoutMs) and kill the exchange on the
      * transport timeouts; `streaming: true` (live subscriptions) omits the
@@ -555,7 +673,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      * subscription holds the connection indefinitely, so `timeoutMs` is
      * deliberately ignored and `$cancellation` (stop()) is the terminator.
      */
-    private function grpc(string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false): object
+    private function grpc(string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
     {
         $timeoutMs = $options?->timeoutMs ?? 30_000;
         $request = new Request(
@@ -577,7 +695,9 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         if ($requiresLeader) {
             $request->setHeader('requires-leader', 'true');
         }
-        $request->setBody(StreamedContent::fromStream(new ContentStream($frames)));
+        // the bidirectional exchanges (persistent subscriptions) stream acks
+        // upstream on the SAME exchange: $outbound REPLACES the fixed frames
+        $request->setBody(StreamedContent::fromStream($outbound ?? new ContentStream($frames)));
         if ($streaming) {
             // a live subscription holds the connection indefinitely: the
             // transport timeouts must not kill it (stop() is the terminator)
@@ -593,7 +713,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
         // a CancelledException (stop()) propagates to the pump's clean-end catch
         try {
-            return $this->httpClient()->request($request, $cancellation);
+            return ($client ?? $this->httpClient())->request($request, $cancellation);
         } catch (TimeoutException $error) {
             throw new DeadlineExceededException($error->getMessage(), previous: $error);
         } catch (\Amp\Http\Client\HttpException $error) {
@@ -603,15 +723,28 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
     private function httpClient(): HttpClient
     {
-        $this->client ??= (new HttpClientBuilder())
+        return $this->client ??= $this->buildHttpClient(new DefaultConnectionFactory(
+            connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
+        ));
+    }
+
+    /**
+     * One builder for every HttpClient — retries DISABLED (gRPC calls are
+     * non-idempotent: a retried append could double-apply, and one-shot
+     * streamed bodies break amphp's default RetryRequests re-dispatch), the
+     * gRPC-unfriendly headers stripped, and the TLS context installed on the
+     * pool's connection factory. The pool decides connection sharing (the
+     * shared pool for unary calls; a fresh pool per persistent subscription —
+     * its teardown RST/GOAWAY must not poison other calls).
+     */
+    private function buildHttpClient(DefaultConnectionFactory $connectionFactory): HttpClient
+    {
+        return (new HttpClientBuilder())
+            ->retry(0)
             ->intercept(new RemoveRequestHeader('accept'))
             ->intercept(new RemoveRequestHeader('accept-encoding'))
-            ->usingPool(new UnlimitedConnectionPool(new DefaultConnectionFactory(
-                connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
-            )))
+            ->usingPool(new UnlimitedConnectionPool($connectionFactory))
             ->build();
-
-        return $this->client;
     }
 
     /**
