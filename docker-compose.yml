@@ -11,6 +11,27 @@ services:
       # (security-review-noted)
       - "127.0.0.1:2113:2113"
 
+  # second server for the TLS + AUTH acceptance tests: PRODUCTION single-node
+  # mode — TLS with OUR test PKI (tests/tls/, SAN covers the node.kurrent.dev
+  # alias so hostname verification passes the normal path) and internal auth
+  # enabled (default admin/changeit). --dev was rejected: it self-signs with
+  # CN=localhost only, so container-network hostnames could never verify.
+  # No host bind: only the php container talks to it over the compose network.
+  kurrentdb-auth:
+    image: ${KURRENTDB_IMAGE:-kurrentplatform/kurrentdb@sha256:3be282a8ecab408c73a656acb634e85edfb72e5b0355781aaee94192f168666d}
+    platform: linux/amd64
+    command: >-
+      --certificate-file /certs/node.pem
+      --certificate-private-key-file /certs/node.key
+      --trusted-root-certificates-path /certs/ca
+      --run-projections=All
+    volumes:
+      - ./tests/tls:/certs:ro
+    networks:
+      default:
+        aliases:
+          - node.kurrent.dev
+
   php:
     build:
       context: tests
