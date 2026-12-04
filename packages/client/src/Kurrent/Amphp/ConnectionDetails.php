@@ -10,7 +10,7 @@ use Kurrent\Exception\KurrentException;
  * A parsed `kurrentdb://` connection (value object, CODING_STANDARDS §4).
  *
  * Grammar: `kurrentdb://[user:pass@]host[:port][?query]` — one target, port
- * default 2113, `Tls=false` required in v0.1 (insecure; TLS is v0.3 work on
+ * default 2113, `Tls` selects the transport scheme (v0.3: TLS works; the
  * the same VO). Cluster discovery (comma-separated targets,
  * `+discover://`) arrives with the v0.3 gossip work.
  *
@@ -32,6 +32,8 @@ final class ConnectionDetails
         public readonly string $host,
         public readonly int $port,
         public readonly bool $tls,
+        public readonly bool $verifyCert,
+        public readonly null|string $caFile,
         public readonly bool $hasCredentials,
         private readonly null|\Closure $authorization,
     ) {}
@@ -57,6 +59,8 @@ final class ConnectionDetails
             'host' => $this->host,
             'port' => $this->port,
             'tls' => $this->tls,
+            'verifyCert' => $this->verifyCert,
+            'caFile' => $this->caFile,
             'hasCredentials' => $this->hasCredentials,
             'authorization' => $this->authorization !== null ? 'Basic [redacted]' : null,
         ];
@@ -143,21 +147,39 @@ final class ConnectionDetails
         }
 
         \trim($host) !== '' || throw new KurrentException('connection target has an empty host (missing host between // and :port?)');
+        \str_contains($host, '/') && throw new KurrentException(
+            \sprintf('malformed connection target: the host segment (a %d-character string starting with "%s") contains a path separator', \strlen($host), \substr($host, 0, 1)),
+        );
         $tls = true;
+        $verifyCert = true; // verification is the DEFAULT; TlsVerifyCert=false is the explicit opt-out
+        $caFile = null;
         foreach ($query as $key => $value) {
             if (\strcasecmp((string) $key, 'Tls') === 0) {
-                $tls = self::tlsFlag($value);
+                $tls = self::tlsFlag($value, 'Tls');
+            } elseif (\strcasecmp((string) $key, 'TlsVerifyCert') === 0) {
+                $verifyCert = self::tlsFlag($value, 'TlsVerifyCert');
+            } elseif (\strcasecmp((string) $key, 'TlsCaFile') === 0) {
+                $caFile = self::caFile((string) $value);
             }
+            // KeepAlive* / NodePreference / cluster discovery etc. stay
+            // parsed-and-ignored (documented deferrals, their own work packages)
         }
-        $tls && throw new KurrentException('TLS is v0.3 work; use ?Tls=false in v0.1 (insecure testing)');
-        // v0.1: TlsVerifyCert / TlsCaFile / KeepAlive* / NodePreference etc.
-        // are parsed-and-ignored — their behavior is v0.3+ (documented; the
-        // loud-rejection option is tracked with the TLS work)
+
+        // fail-loud contradictions: a CA that would never be consulted, or a
+        // CA on a plaintext transport, hides a misconfigured connection string
+        if (!$tls && $caFile !== null) {
+            throw new KurrentException('TlsCaFile with Tls=false is contradictory (a plaintext transport never consults a CA)');
+        }
+        if (!$verifyCert && $caFile !== null) {
+            throw new KurrentException('TlsCaFile with TlsVerifyCert=false is contradictory (verification off never consults a CA)');
+        }
 
         return new self(
             host: $host,
             port: $port,
-            tls: false, // enforced above; the field keeps the shape TLS work will fill
+            tls: $tls,
+            verifyCert: $verifyCert,
+            caFile: $caFile,
             hasCredentials: $hasCredentials,
             authorization: $authorization,
         );
@@ -174,12 +196,25 @@ final class ConnectionDetails
         return $port;
     }
 
+    /**
+     * The CA bundle path must exist AND be readable at parse time — failing
+     * fast here beats a TLS handshake error deep inside the transport.
+     */
+    private static function caFile(string $raw): string
+    {
+        \is_file($raw) && \is_readable($raw) || throw new KurrentException(
+            \sprintf('TlsCaFile "%s" does not exist or is not readable (paths are container-relative: the harness mounts the test PKI at /repo/tests/tls/)', \substr($raw, 0, 256)),
+        );
+
+        return $raw;
+    }
+
     /** Strict: only true/false (any case) and their numeric shorthand pass; anything else is loud. */
-    private static function tlsFlag(mixed $raw): bool
+    private static function tlsFlag(mixed $raw, string $option): bool
     {
         $value = \is_string($raw) ? \strtolower($raw) : '';
         \in_array($value, ['true', '1', 'false', '0'], true)
-            || throw new KurrentException(\sprintf('unrecognized Tls value (use true/false)'));
+            || throw new KurrentException(\sprintf('unrecognized %s value (use true/false)', $option));
 
         return $value === 'true' || $value === '1';
     }

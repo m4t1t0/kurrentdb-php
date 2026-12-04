@@ -8,6 +8,8 @@ use Amp\Http\Client\HttpClient;
 use Amp\Http\Client\HttpClientBuilder;
 use Amp\Http\Client\Interceptor\RemoveRequestHeader;
 use Amp\DeferredCancellation;
+use Amp\Http\Client\Connection\DefaultConnectionFactory;
+use Amp\Http\Client\Connection\UnlimitedConnectionPool;
 use Amp\Http\Client\Request;
 use Amp\Http\Client\StreamedContent;
 use Amp\Http\Client\TimeoutException;
@@ -604,9 +606,35 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         $this->client ??= (new HttpClientBuilder())
             ->intercept(new RemoveRequestHeader('accept'))
             ->intercept(new RemoveRequestHeader('accept-encoding'))
+            ->usingPool(new UnlimitedConnectionPool(new DefaultConnectionFactory(
+                connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
+            )))
             ->build();
 
         return $this->client;
+    }
+
+    /**
+     * The TLS context for `Tls=true` connections: certificate verification
+     * by default (SNI = the target host — the amphp connection factory adds
+     * it when the context carries no peer name), an optional pinned CA
+     * bundle (`TlsCaFile`), and `TlsVerifyCert=false` as the loud opt-out
+     * for untrusted dev servers. Peer name is left EMPTY here so the
+     * factory fills it from the request host — the context is shared by
+     * http and https exchanges alike (the factory only applies it to https).
+     */
+    private function tlsContext(): \Amp\Socket\ClientTlsContext
+    {
+        $context = new \Amp\Socket\ClientTlsContext('');
+        if (!$this->connection->tls) {
+            return $context; // the factory applies TLS contexts to https exchanges only
+        }
+
+        return match (true) {
+            !$this->connection->verifyCert => $context->withoutPeerVerification(),
+            $this->connection->caFile !== null => $context->withCaFile($this->connection->caFile),
+            default => $context,
+        };
     }
 
     private function ensureServerReady(): void
@@ -759,7 +787,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
         $typed = match ($status) {
             '4' => DeadlineExceededException::class,
-            '7' => AccessDeniedException::class,
+            '7', '16' => AccessDeniedException::class, // 16 = UNAUTHENTICATED (bad/missing credentials) — same caller treatment as PERMISSION_DENIED
             '14' => ServiceUnavailableException::class,
             default => null,
         };
