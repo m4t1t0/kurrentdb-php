@@ -132,13 +132,73 @@ final class ConnectionDetailsTest extends TestCase
         self::assertSame('Basic ' . $b64, $details->authorizationHeader(), 'stored privately, still functional');
     }
 
-    public function testBackwardsTlsValuesAreRejectedLoudly(): void
+    // --- v0.3 TLS: the flag becomes a real transport option ------------------
+
+    public function testTlsAcceptedAsTransportOption(): void
     {
+        // v0.1 rejected Tls=true as "v0.3 work" — TLS now parses and the
+        // parsed flag drives the transport scheme (https + TLS context)
+        $details = ConnectionDetails::parse('kurrentdb://node.kurrent.dev:2113?Tls=true');
+        self::assertTrue($details->tls);
+        self::assertFalse(ConnectionDetails::parse('kurrentdb://host?Tls=false')->tls);
+    }
+
+    public function testTlsVerifyCertDefaultsOnAndParsesStrictly(): void
+    {
+        self::assertTrue(ConnectionDetails::parse('kurrentdb://host?Tls=true')->verifyCert, 'certificate verification is the DEFAULT');
+        self::assertFalse(ConnectionDetails::parse('kurrentdb://host?Tls=true&TlsVerifyCert=false')->verifyCert);
+
         try {
-            ConnectionDetails::parse('kurrentdb://host?Tls=TRUE');
+            ConnectionDetails::parse('kurrentdb://host?Tls=true&TlsVerifyCert=maybe');
+            self::fail('non-canonical TlsVerifyCert value must reject loudly (silent downgrade is the review finding)');
+        } catch (KurrentException $exception) {
+            self::assertStringContainsString('TlsVerifyCert', $exception->getMessage());
+        }
+    }
+
+    public function testTlsCaFileParsesAndRequiresAnExistingFile(): void
+    {
+        $details = ConnectionDetails::parse('kurrentdb://host?Tls=true&TlsCaFile=/repo/tests/tls/ca/ca.pem');
+        self::assertSame('/repo/tests/tls/ca/ca.pem', $details->caFile);
+
+        try {
+            ConnectionDetails::parse('kurrentdb://host?Tls=true&TlsCaFile=/nonexistent/ca.pem');
+            self::fail('a missing TlsCaFile must reject at parse (fail fast beats a confusing handshake error)');
+        } catch (KurrentException $exception) {
+            self::assertStringContainsString('TlsCaFile', $exception->getMessage());
+        }
+    }
+
+    public function testTlsFlagContradictionsRejectLoudly(): void
+    {
+        // TlsCaFile without TLS: nothing would ever use the CA — silent
+        // ignoring would hide a misconfigured connection string
+        try {
+            ConnectionDetails::parse('kurrentdb://host?Tls=false&TlsCaFile=/repo/tests/tls/ca/ca.pem');
+            self::fail('TlsCaFile with Tls=false must reject (the CA could never be used)');
+        } catch (KurrentException $exception) {
+            self::assertStringContainsString('Tls=false', $exception->getMessage());
+        }
+
+        // verification off + a CA file: the CA would never be consulted
+        try {
+            ConnectionDetails::parse('kurrentdb://host?Tls=true&TlsVerifyCert=false&TlsCaFile=/repo/tests/tls/ca/ca.pem');
+            self::fail('TlsCaFile with TlsVerifyCert=false must reject (the CA would never be consulted)');
+        } catch (KurrentException $exception) {
+            self::assertStringContainsString('TlsVerifyCert', $exception->getMessage());
+        }
+    }
+
+    public function testNonCanonicalTlsValuesAreRejectedLoudly(): void
+    {
+        // v0.1 note: this case used to pass for the WRONG reason — Tls=TRUE
+        // (any case is canonical) was rejected by the blanket v0.1 throw, so
+        // the "non-canonical value" intent was never actually exercised
+        try {
+            ConnectionDetails::parse('kurrentdb://host?Tls=maybe');
             self::fail('non-canonical Tls value must reject loudly (silent downgrade is the review finding)');
         } catch (KurrentException $exception) {
-            self::assertStringContainsString('TLS', $exception->getMessage(), 'the rejection must say why: TLS');
+            self::assertStringContainsString('Tls', $exception->getMessage(), 'the rejection must name the option');
         }
     }
 }
