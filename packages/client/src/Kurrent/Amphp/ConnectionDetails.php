@@ -9,10 +9,12 @@ use Kurrent\Exception\KurrentException;
 /**
  * A parsed `kurrentdb://` connection (value object, CODING_STANDARDS §4).
  *
- * Grammar: `kurrentdb://[user:pass@]host[:port][?query]` — one target, port
- * default 2113, `Tls` selects the transport scheme (v0.3: TLS works; the
- * the same VO). Cluster discovery (comma-separated targets,
- * `+discover://`) arrives with the v0.3 gossip work.
+ * Grammar: `kurrentdb://[user:pass@]host1[:port][,host2[:port]…][?query]` —
+ * one or more SEED targets, port default 2113, `Tls` selects the transport
+ * scheme (v0.3: TLS works on the same VO). Multiple seeds enable GOSSIP
+ * cluster discovery (v0.3): the client queries each reachable seed for the
+ * cluster members and binds to the best candidate per `nodePreference`
+ * (`leader` default / `follower` / `random` / `readonlyreplica`).
  *
  * Trust posture (review-noted, pass 2): the URI can carry credentials, so
  * error messages built here **never echo the URI or any redacted variant of
@@ -28,15 +30,24 @@ use Kurrent\Exception\KurrentException;
  */
 final class ConnectionDetails
 {
+    /** @param list<array{host:string,port:int}> $seeds the connection-string seeds, in order */
     private function __construct(
         public readonly string $host,
         public readonly int $port,
+        public readonly array $seeds,
+        public readonly string $nodePreference,
         public readonly bool $tls,
         public readonly bool $verifyCert,
         public readonly null|string $caFile,
         public readonly bool $hasCredentials,
         private readonly null|\Closure $authorization,
     ) {}
+
+    /** Gossip discovery is needed for more than one seed, or an explicit node preference. */
+    public function needsDiscovery(): bool
+    {
+        return \count($this->seeds) > 1 || $this->nodePreference !== 'leader';
+    }
 
     /**
      * The `authorization: <value>` header value for every gRPC call, or null
@@ -58,6 +69,8 @@ final class ConnectionDetails
         return [
             'host' => $this->host,
             'port' => $this->port,
+            'seeds' => $this->seeds,
+            'nodePreference' => $this->nodePreference,
             'tls' => $this->tls,
             'verifyCert' => $this->verifyCert,
             'caFile' => $this->caFile,
@@ -128,28 +141,43 @@ final class ConnectionDetails
 
         \parse_str($queryStr, $query);
         $targets = \explode(',', $targetPart);
-        if ($targetPart === '' || \count($targets) !== 1) {
-            throw new KurrentException(\sprintf('v0.1 supports exactly one non-empty target (supported: %d chars of target text; no cluster discovery)', \strlen($targetPart)));
-        }
-        $target = $targets[0];
-
-        if (\str_starts_with($target, '[')) { // IPv6 literal: [::1]:2113
-            $hostEnd = \strpos($target, ']') ?: throw new KurrentException('malformed IPv6 target (missing close bracket)');
-            $host = \trim(\substr($target, 1, $hostEnd - 1), '[]');
-            $socketStr = \substr($target, $hostEnd + 1);
-            $port = \str_starts_with($socketStr, ':') ? self::port((string) \substr($socketStr, 1)) : 2113;
-        } elseif (\str_contains($target, ':')) {
-            [$host, $portStr] = \explode(':', $target, 2);
-            $port = self::port($portStr);
-        } else {
-            $host = $target;
-            $port = 2113;
+        if ($targetPart === '' || \in_array('', $targets, true)) {
+            throw new KurrentException(\sprintf('connection string has an empty target (a seed between commas is missing; %d chars of target text)', \strlen($targetPart)));
         }
 
-        \trim($host) !== '' || throw new KurrentException('connection target has an empty host (missing host between // and :port?)');
-        \str_contains($host, '/') && throw new KurrentException(
-            \sprintf('malformed connection target: the host segment (a %d-character string starting with "%s") contains a path separator', \strlen($host), \substr($host, 0, 1)),
-        );
+        $seeds = [];
+        foreach ($targets as $target) {
+            if (\str_starts_with($target, '[')) { // IPv6 literal: [::1]:2113
+                $hostEnd = \strpos($target, ']') ?: throw new KurrentException('malformed IPv6 target (missing close bracket)');
+                $host = \trim(\substr($target, 1, $hostEnd - 1), '[]');
+                $socketStr = \substr($target, $hostEnd + 1);
+                $port = \str_starts_with($socketStr, ':') ? self::port((string) \substr($socketStr, 1)) : 2113;
+            } elseif (\str_contains($target, ':')) {
+                [$host, $portStr] = \explode(':', $target, 2);
+                $port = self::port($portStr);
+            } else {
+                $host = $target;
+                $port = 2113;
+            }
+
+            \trim($host) !== '' || throw new KurrentException('connection target has an empty host (missing host between // and :port?)');
+            \str_contains($host, '/') && throw new KurrentException(
+                \sprintf('malformed connection target: the host segment (a %d-character string starting with "%s") contains a path separator', \strlen($host), \substr($host, 0, 1)),
+            );
+            $seeds[] = ['host' => $host, 'port' => $port];
+        }
+
+        // nodePreference: leader (default) | follower | random | readonlyreplica
+        $nodePreference = 'leader';
+        foreach ($query as $key => $value) {
+            if (\strcasecmp((string) $key, 'nodePreference') === 0) {
+                $candidate = \strtolower((string) $value);
+                \in_array($candidate, ['leader', 'follower', 'random', 'readonlyreplica'], true) || throw new KurrentException(
+                    \sprintf('unrecognized nodePreference value "%s" (use leader|follower|random|readonlyreplica)', \substr((string) $value, 0, 64)),
+                );
+                $nodePreference = $candidate;
+            }
+        }
         $tls = true;
         $verifyCert = true; // verification is the DEFAULT; TlsVerifyCert=false is the explicit opt-out
         $caFile = null;
@@ -175,8 +203,10 @@ final class ConnectionDetails
         }
 
         return new self(
-            host: $host,
-            port: $port,
+            host: $seeds[0]['host'],
+            port: $seeds[0]['port'],
+            seeds: $seeds,
+            nodePreference: $nodePreference,
             tls: $tls,
             verifyCert: $verifyCert,
             caFile: $caFile,
