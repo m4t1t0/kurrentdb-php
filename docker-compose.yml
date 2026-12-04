@@ -4,7 +4,11 @@ services:
     # stable KurrentDB images are amd64-only; Apple Silicon runs them emulated,
     # which also matches GitHub Actions' amd64 runners (platform parity)
     platform: linux/amd64
-    command: --insecure --run-projections=All --enable-atom-pub-over-http
+    command: >-
+      --insecure
+      --run-projections=All
+      --enable-atom-pub-over-http
+      --advertise-host-to-client-as=kurrentdb
     ports:
       # localhost-only: the harness runs --insecure (anonymous admin) — a
       # 0.0.0.0 bind would let any LAN peer append/tombstone every stream
@@ -25,6 +29,7 @@ services:
       --certificate-private-key-file /certs/node.key
       --trusted-root-certificates-path /certs/ca
       --run-projections=All
+      --advertise-host-to-client-as=node.kurrent.dev
     volumes:
       - ./tests/tls:/certs:ro
     networks:

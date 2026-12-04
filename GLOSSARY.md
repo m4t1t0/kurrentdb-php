@@ -57,14 +57,36 @@ A control frame the server interleaves in a subscription's `ReadResp.content` on
 _Avoid_: "marker event" (it is not an event)
 
 **Checkpoint**:
-A sentinel carrying the subscription's resume position (`commit_position`/`prepare_position`) on filtered `$all` subscriptions. v0.3 discards sentinels — no fell-behind resume yet (product spec).
+A sentinel carrying the subscription's resume position (`commit_position`/`prepare_position`) on filtered `$all` subscriptions. Sentinels stay transport-internal (never yielded); a fell-behind re-anchors the read at the last checkpoint and replays the skipped range.
 _Avoid_: "latest position" without the inclusive/exclusive qualifier (anchors are INCLUSIVE)
+
+**Fell-behind**:
+The sentinel the server sends when a subscription drops back into catchup mode (the client was too slow and events were dropped) — carries its own resume checkpoint (stream revision or `$all` position). The client resumes from it so no events are silently lost.
+_Avoid_: "server error" (it is a liveness signal, not a failure)
 
 **Subscription id**:
 The server-assigned UUID string a catch-up subscription receives in its `SubscriptionConfirmation`; empty until confirmed. The contract handle's `id()`.
 _Avoid_: connection id, correlation id
 
 ### v0.3 capability vocabulary
+
+**Gossip discovery**:
+The v0.3 cluster bootstrap: each `kurrentdb://` seed's gossip service is
+probed (`ClusterInfo`), the alive members are ranked per `nodePreference`,
+and the client binds to the first candidate that passes a bounded health
+check (advertised addresses can be unreachable — loopback in containers).
+_Avoid_: "DNS discovery" (`+discover://` DNS seeds are a later capability)
+
+**Node preference**:
+The connection string's `nodePreference` (`leader` default | `follower` |
+`random` | `readonlyreplica`) — which cluster members qualify as candidates
+and in what order. Read-only states qualify only for `readonlyreplica`.
+_Avoid_: reading it as a per-call routing knob (it is a connect-time choice)
+
+**Seed**:
+A connection-string target used to bootstrap discovery (comma-separated);
+the first seed is the fallback authority when gossip is unavailable.
+_Avoid_: "the node" (a seed is a starting point, not necessarily the bound node)
 
 **CatchupSubscribable**:
 The post-freeze capability interface (ADR-0004): `subscribeToStream` + `subscribeToAll`, returning a `CatchupSubscription`. Implementations MAY implement it; contract tests skip implementations that don't.

@@ -111,11 +111,17 @@ and `<gh-handle>/kurrentdb-client`, built around the
   (`Tls`/`TlsVerifyCert`/`TlsCaFile` — enforced-auth acceptance tests run
   against the harness's production-mode server with the committed test PKI),
   and STREAM-based persistent subscriptions (`PersistentSubscribable`:
-  create/update/delete groups + explicit ack/nack consumers). Deferred to a
-  later capability: `$all`-based persistent groups (with their own filter
-  axis), fell-behind resume from checkpoints (sentinels are transport-
-  handled today), cluster discovery/gossip, ReplayParked/GetInfo/List
-  management calls.
+  create/update/delete groups + explicit ack/nack consumers). Fell-behind
+  resume shipped too: a fell-behind sentinel re-anchors the catch-up read
+  at its resume checkpoint (no silently dropped events), and GOSSIP cluster
+  discovery: multiple `kurrentdb://` seeds + `nodePreference`
+  (leader/follower/random/readonlyreplica) — the client probes each seed's
+  gossip service, ranks the members, verifies candidates with a bounded
+  health check, and binds to a reachable node (seeds are the fallback).
+  Deferred to a later capability: `$all`-based persistent groups (with
+  their own filter axis), ReplayParked/GetInfo/List management calls,
+  automatic re-resolution on leader changes (the typed NotLeaderException
+  redirect stays the caller's tool).
 - **v1.0 (definition of done)**: core API parity with the Python
   `kurrentdbclient` — append with expected state, single-stream + `$all`
   reads, both subscription types, typed exceptions, blocking facade — plus
