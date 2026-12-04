@@ -17,9 +17,10 @@ namespace Kurrent;
  *
  * The log marker sentinels the server interleaves (caught-up/fell-behind,
  * and checkpoints on filtered `$all` subscriptions) are handled by the
- * transport and NOT yielded — callers see only real events. v0.3 keeps the
- * sentinels transport-internal: no automatic fell-behind resume from the
- * last checkpoint yet (deferred capability — see product-spec).
+ * transport and NOT yielded — callers see only real events. A fell-behind
+ * (the server dropped events while the client was too slow) transparently
+ * RE-ANCHORS the read at the last checkpoint and replays the skipped range,
+ * so no events are silently lost.
  */
 interface CatchupSubscription extends \IteratorAggregate
 {

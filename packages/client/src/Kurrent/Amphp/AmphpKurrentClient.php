@@ -55,6 +55,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 {
     private ?HttpClient $client = null;
     private bool $serverReady = false;
+    private null|string $authority = null; // resolved by gossip discovery; null = the connection string's first seed
+    private bool $discovering = false; // re-entrancy guard: discovery probes grpcAt, which would ensureServerReady() -> discover() -> ...
 
     private ConnectionDetails $connection;
 
@@ -538,10 +540,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             : ($subscribeOptions->streamRevision ?? 'start');
 
         return $this->buildSubscription(
-            fn (): string => StreamsProtocol::readReq(
+            fn (null|int $resume): string => StreamsProtocol::readReq(
                 $stream,
                 0, // count is unused in subscription mode (count_option carries SubscriptionOptions)
-                $from,
+                $resume ?? $from, // a fell-behind resume RE-anchors at the checkpoint revision
                 backwards: false, // catch-up subscriptions are forwards-only
                 resolveLinks: $subscribeOptions->resolveLinks,
                 subscription: true,
@@ -567,8 +569,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             : ($allPosition === null ? 'start' : [$allPosition->commitPosition, $allPosition->preparePosition]);
 
         return $this->buildSubscription(
-            fn (): string => StreamsProtocol::readAllReq(
-                $from,
+            fn (null|array $resume): string => StreamsProtocol::readAllReq(
+                $resume ?? $from, // a fell-behind resume RE-anchors at the checkpoint position
                 0, // count is unused in subscription mode
                 backwards: false, // catch-up subscriptions are forwards-only
                 filter: $subscribeOptions->filter,
@@ -597,58 +599,86 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         $subscription = new AmphpCatchupSubscription($cancellation);
 
         $pump = function () use ($requestFactory, $filter, $options, $subscription, $token, $cancellation, $clientSideBelt): \Generator {
-            $response = null;
-            try {
-                $response = $this->grpc(self::path('Streams', 'Read'), [Protobuf::grpcFrame($requestFactory())], $options, $token, streaming: true);
-                foreach (Protobuf::grpcFrames(self::bodyChunks($response, $token)) as $payload) {
-                    $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
-                    $event = ($parsed['type'] === 'event' && isset($parsed['event']))
-                        ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null)
-                        : null;
-                    // the belt applies ONLY where it is the primary filter —
-                    // on server-side-filtered $all subscriptions re-filtering
-                    // resolved links (streamName = the TARGET's) could drop
-                    // events the server deliberately delivered
-                    if ($event !== null && (!$clientSideBelt || self::passesFilter($event, $filter))) {
-                        yield $event;
-                        continue;
+            // fell-behind resume state: null = the initial anchor; after a
+            // fell-behind the read RE-ANCHORS at the checkpoint (sentinel-
+            // carried, or the last delivered event)
+            $resumeStream = null;
+            $resumeAll = null;
+            $lastStreamRevision = null;
+            $lastPosition = null;
+
+            while (true) { // one iteration per exchange — a fell-behind starts the next
+                $response = null;
+                try {
+                    $response = $this->grpc(self::path('Streams', 'Read'), [Protobuf::grpcFrame($requestFactory($resumeStream, $resumeAll))], $options, $token, streaming: true);
+                    foreach (Protobuf::grpcFrames(self::bodyChunks($response, $token)) as $payload) {
+                        $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
+                        $event = ($parsed['type'] === 'event' && isset($parsed['event']))
+                            ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null)
+                            : null;
+                        // the belt applies ONLY where it is the primary filter —
+                        // on server-side-filtered $all subscriptions re-filtering
+                        // resolved links (streamName = the TARGET's) could drop
+                        // events the server deliberately delivered
+                        if ($event !== null && (!$clientSideBelt || self::passesFilter($event, $filter))) {
+                            yield $event;
+                            $lastStreamRevision = $event->revision;
+                            $lastPosition = $event->position;
+                            continue;
+                        }
+
+                        // control frames, dispatched explicitly — sentinels are
+                        // transport-handled; known-but-unexpected content is a
+                        // typed failure; truly unknown content is tolerated for
+                        // forward compatibility with newer server content oneofs
+                        match ($parsed['type'] ?? 'unknown') {
+                            'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
+                            'checkpoint' => $lastPosition = new Position((int) $parsed['commit_position'], (int) $parsed['prepare_position']),
+                            'caught_up' => null,
+                            'fell_behind' => null, // handled after the loop (the sentinel's resume anchors flow through $lastPosition/$lastStreamRevision)
+                            'stream_not_found' => throw new KurrentException('subscription target stream not found'),
+                            'unknown' => null,
+                            default => throw new KurrentException('unexpected ReadResp content type'),
+                        };
+
+                        // a fell-behind sentinel carries the RESUME checkpoint —
+                        // prefer it, fall back to the last delivered event
+                        if (($parsed['type'] ?? null) === 'fell_behind') {
+                            if (isset($parsed['stream_revision'])) {
+                                $resumeStream = (int) $parsed['stream_revision'];
+                                $resumeAll = null;
+                            } elseif (isset($parsed['position'])) {
+                                $resumeAll = [(int) $parsed['position']['commit'], (int) $parsed['position']['prepare']];
+                                $resumeStream = null;
+                            } else {
+                                $resumeAll = [$lastPosition->commitPosition, $lastPosition->preparePosition];
+                                $resumeStream = $lastStreamRevision;
+                            }
+                            break; // abandon this exchange — the while restarts the read
+                        }
                     }
 
-                    // control frames, dispatched explicitly — sentinels are
-                    // transport-handled (no fell-behind resume yet, product
-                    // spec), known-but-unexpected content is a typed failure,
-                    // and truly unknown content is tolerated for forward
-                    // compatibility with newer server content oneofs
-                    match ($parsed['type'] ?? 'unknown') {
-                        'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
-                        'checkpoint', 'caught_up', 'fell_behind' => null,
-                        'stream_not_found' => throw new KurrentException('subscription target stream not found'),
-                        'unknown' => null,
-                        default => throw new KurrentException('unexpected ReadResp content type'),
-                    };
+                    $this->assertCompleted($response, 'read subscription');
+                    // Reaching this line means the server ENDED the stream itself
+                    // (grpc-status 0 + body EOF) — the contract says the iterator
+                    // never ends on its own, so this is a failure, not a finish
+                    throw new KurrentException('subscription ended unexpectedly (the server closed the read stream)');
+                } catch (\Amp\CancelledException $error) {
+                    // stop() is the ONLY sanctioned terminator; a cancellation
+                    // from any other source is a transport failure, not a clean end
+                    if (!$cancellation->isCancelled()) {
+                        throw new ServiceUnavailableException('subscription read was cancelled unexpectedly', previous: $error);
+                    }
+                    return;
+                } catch (TimeoutException $error) {
+                    throw new DeadlineExceededException($error->getMessage(), previous: $error);
+                } catch (\Amp\Http\Client\HttpException $error) {
+                    throw new ServiceUnavailableException($error->getMessage(), previous: $error);
+                } finally {
+                    if ($response !== null) {
+                        $response->getBody()->close();
+                    }
                 }
-                $this->assertCompleted($response, 'read subscription');
-                // Reaching this line means the server ENDED the stream itself
-                // (grpc-status 0 + body EOF) — the contract says the iterator
-                // never ends on its own, so this is a failure, not a finish
-                throw new KurrentException('subscription ended unexpectedly (the server closed the read stream)');
-            } catch (\Amp\CancelledException $error) {
-                // stop() is the ONLY sanctioned terminator; a cancellation
-                // from any other source is a transport failure, not a clean end
-                if (!$cancellation->isCancelled()) {
-                    throw new ServiceUnavailableException('subscription read was cancelled unexpectedly', previous: $error);
-                }
-            } catch (TimeoutException $error) {
-                throw new DeadlineExceededException($error->getMessage(), previous: $error);
-            } catch (\Amp\Http\Client\HttpException $error) {
-                throw new ServiceUnavailableException($error->getMessage(), previous: $error);
-            } finally {
-                if ($response !== null) {
-                    $response->getBody()->close();
-                }
-                // terminate EXPLICITLY — body close() alone does not RST the
-                // stream (that is destructor-ordered); the token does it now
-                $cancellation->cancel();
             }
         };
 
@@ -675,9 +705,24 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      */
     private function grpc(string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
     {
+        return $this->grpcAt(null, $path, $frames, $options, $cancellation, $requiresLeader, $streaming, $outbound, $client);
+    }
+
+    /**
+     * gRPC against the bound node — or an EXPLICIT authority (gossip probes
+     * target each seed directly; the resolved authority does not exist yet
+     * during discovery). The authority resolves AFTER ensureServerReady():
+     * discovery binds it, and reading it beforehand would race the binding.
+     */
+    private function grpcAt(null|string $authorityOverride, string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
+    {
         $timeoutMs = $options?->timeoutMs ?? 30_000;
+        // readiness FIRST — discovery binds the authority, and the Request
+        // below must carry the BOUND node, not the pre-discovery seed
+        $this->ensureServerReady();
+        $authority = $authorityOverride ?? $this->authority();
         $request = new Request(
-            ($this->connection->tls ? 'https://' : 'http://') . $this->connection->httpAuthority() . $path,
+            ($this->connection->tls ? 'https://' : 'http://') . $authority . $path,
             'POST',
         );
         $request->setProtocolVersions(['2']);
@@ -708,8 +753,6 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $request->setInactivityTimeout(20);
         }
         $request->setBodySizeLimit(0); // unlimited — server-streamed bodies may exceed 10 MiB
-
-        $this->ensureServerReady();
 
         // a CancelledException (stop()) propagates to the pump's clean-end catch
         try {
@@ -770,18 +813,128 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         };
     }
 
+    /**
+     * Gossip cluster discovery (v0.3): query each seed's gossip service for
+     * the cluster members, rank them per the connection string's
+     * nodePreference, and bind to the best candidate. A seed that is
+     * unreachable (or answers with an error) falls through to the next; if
+     * EVERY gossip query fails, the seeds themselves are the fallback
+     * candidates (official-client behavior — a single-node setup answers
+     * gossip with itself).
+     */
+    private function discover(): void
+    {
+        $candidates = [];
+        $lastOutcome = '';
+        foreach ($this->connection->seeds as ['host' => $host, 'port' => $port]) {
+            $seedAuthority = \strpbrk($host, ':') !== false
+                ? '[' . \trim($host, '[]') . ']' . ':' . $port
+                : $host . ':' . $port;
+            try {
+                // a FRESH connection per gossip probe: a poisoned/unreachable
+                // seed must not contaminate the shared pool
+                // 5s per probe: an unreachable seed must not stall discovery
+                $response = $this->grpcAt($seedAuthority, GossipProtocol::path(), [GossipProtocol::readFrame()], null, new \Amp\TimeoutCancellation(5.0), client: $this->buildHttpClient(new DefaultConnectionFactory(
+                    connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
+                )));
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                    $candidates = [...$candidates, ...GossipProtocol::parseClusterInfo($frame)];
+                }
+                $this->assertCompleted($response, 'cluster gossip');
+            } catch (KurrentException $error) {
+                $lastOutcome = $error->getMessage();
+                continue; // this seed is not serving gossip — try the next
+            } catch (\Throwable $error) {
+                $lastOutcome = \get_class($error) . ': ' . \substr($error->getMessage(), 0, 128);
+                continue;
+            }
+        }
+
+        // gossip answered: verify the ranked candidates down the list — a
+        // member's ADVERTISED address may be unreachable (loopback in a
+        // container topology, NAT'd hostnames), so binding to an unverified
+        // candidate would fail later with a confusing error
+        foreach (GossipProtocol::rank($candidates, $this->connection->nodePreference) as $candidate) {
+            if ($this->healthy($candidate)) {
+                $this->authority = $candidate;
+                return;
+            }
+        }
+
+        // gossip unreachable or no member verified: the seeds themselves are
+        // the fallback candidates (official-client behavior)
+        foreach ($this->connection->seeds as ['host' => $host, 'port' => $port]) {
+            $seedAuthority = \strpbrk($host, ':') !== false
+                ? '[' . \trim($host, '[]') . ']' . ':' . $port
+                : $host . ':' . $port;
+            if ($this->healthy($seedAuthority)) {
+                $this->authority = $seedAuthority;
+                return;
+            }
+        }
+
+        throw new ServiceUnavailableException(\sprintf('cluster discovery failed: no reachable candidate (last gossip outcome: %s)', $lastOutcome === '' ? 'none' : $lastOutcome));
+    }
+
+    /**
+     * ONE bounded health check against an explicit authority (3s cap — a
+     * connect attempt can hang inside amphp's connector after repeated
+     * failures, so nothing here is allowed to wait unbounded).
+     */
+    private function healthy(string $authority): bool
+    {
+        try {
+            $response = $this->httpClient()->request(new Request(
+                ($this->connection->tls ? 'https://' : 'http://') . $authority . '/health/live',
+            ), new \Amp\TimeoutCancellation(3.0));
+            $response->getBody()->buffer(limit: 64 * 1024);
+
+            return \in_array($response->getStatus(), [200, 204], true);
+        } catch (\Throwable) {
+            return false; // unreachable — the caller falls through
+        }
+    }
+
+    /** The bound node's authority — gossip-discovered, or the first seed. */
+    private function authority(): string
+    {
+        return $this->authority ?? $this->connection->httpAuthority();
+    }
+
     private function ensureServerReady(): void
     {
         if ($this->serverReady) {
             return;
         }
+        if ($this->discovering) {
+            // a discovery probe rides grpcAt — it targets the SEEDS directly
+            // and must trigger neither readiness (the resolved authority does
+            // not exist yet) nor a re-entrant discover() (infinite recursion)
+            return;
+        }
+        if ($this->connection->needsDiscovery()) {
+            $this->discovering = true;
+            try {
+                $this->discover();
+            } finally {
+                $this->discovering = false;
+            }
+        }
         $attempts = 0;
+        $startedAt = \Amp\now();
         while (true) {
             $lastOutcome = 'connection failure';
             try {
+                // per-attempt cancellation: a hung connect (an unresolvable
+                // host can stall amphp's connector permanently around the
+                // 12th failed attempt) must not deadlock the readiness loop
+                // — the cancellation bounds it and the attempt budget ends
+                // the loop with a loud failure
+                $remaining = \max(1.0, 35.0 - (\Amp\now() - $startedAt) / 1000);
+                // 3s per attempt cap: a hang must not eat the whole window
                 $response = $this->httpClient()->request(new Request(
-                    ($this->connection->tls ? 'https://' : 'http://') . $this->connection->httpAuthority() . '/health/live',
-                ));
+                    ($this->connection->tls ? 'https://' : 'http://') . $this->authority() . '/health/live',
+                ), new \Amp\TimeoutCancellation(\min(3.0, $remaining)));
                 $response->getBody()->buffer(limit: 64 * 1024); // bounded: an unauthenticated cleartext endpoint must not buffer unbounded
                 $lastOutcome = 'HTTP ' . $response->getStatus();
                 // a 503 during startup is a "not yet", not a "ready" — only

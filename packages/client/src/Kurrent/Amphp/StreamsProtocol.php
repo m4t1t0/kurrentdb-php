@@ -318,7 +318,8 @@ final class StreamsProtocol
      * @return array{
      *     type:'event'|'confirmation'|'checkpoint'|'stream_not_found'|'caught_up'|'fell_behind'|'unknown',
      *     event?:array,link?:array,commit_position?:int,prepare_position?:int,
-     *     subscription_id?:string
+     *     subscription_id?:string,stream_revision?:int,
+     *     position?:array{commit:int,prepare:int}
      * }
      */
     public static function parseReadResponse(string $msg, bool $withLink = false): array
@@ -347,11 +348,20 @@ final class StreamsProtocol
         if (($checkpoint = $resp->getCheckpoint()) !== null) {
             return ['type' => 'checkpoint', 'commit_position' => $checkpoint->getCommitPosition(), 'prepare_position' => $checkpoint->getPreparePosition()];
         }
-        if ($resp->getCaughtUp() !== null) {
-            return ['type' => 'caught_up'];
+        // caught_up/fell_behind carry their own resume checkpoints (streams
+        // proto: stream_revision=2 for stream subscriptions, position=3 for
+        // \$all) — optional fields, omitted when unpopulated
+        if (($caughtUp = $resp->getCaughtUp()) !== null) {
+            $resume = ['type' => 'caught_up'];
+            $caughtUp->hasStreamRevision() && $resume['stream_revision'] = $caughtUp->getStreamRevision();
+            ($position = $caughtUp->getPosition()) !== null && $resume['position'] = ['commit' => $position->getCommitPosition(), 'prepare' => $position->getPreparePosition()];
+            return $resume;
         }
-        if ($resp->getFellBehind() !== null) {
-            return ['type' => 'fell_behind'];
+        if (($fellBehind = $resp->getFellBehind()) !== null) {
+            $resume = ['type' => 'fell_behind'];
+            $fellBehind->hasStreamRevision() && $resume['stream_revision'] = $fellBehind->getStreamRevision();
+            ($position = $fellBehind->getPosition()) !== null && $resume['position'] = ['commit' => $position->getCommitPosition(), 'prepare' => $position->getPreparePosition()];
+            return $resume;
         }
 
         $readEvent = $resp->getEvent();
