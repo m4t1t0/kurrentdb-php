@@ -73,7 +73,10 @@ final class ConnectionDetailsTest extends TestCase
         ], $details->seeds);
         self::assertSame('node-a', $details->host, 'the first seed stays the fallback authority');
         self::assertTrue($details->needsDiscovery());
+        // a single seed without a preference: no discovery (a multi-record
+        // DNS name is handled natively by the connector — no IP expansion)
         self::assertFalse(ConnectionDetails::parse('kurrentdb://node-a?Tls=false')->needsDiscovery());
+        self::assertFalse(ConnectionDetails::parse('kurrentdb://127.0.0.1?Tls=false')->needsDiscovery());
     }
 
     public function testEmptySeedRejectsLoudly(): void

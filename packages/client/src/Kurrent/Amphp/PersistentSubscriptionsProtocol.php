@@ -522,12 +522,15 @@ final class PersistentSubscriptionsProtocol
             $allOptions->setEnd(new PBEmpty());
         }
 
-        // the server-side filter axis (same shape as $all reads) — FilterOptions
-        // is a per-message nested type, and `no_filter` is explicit when unset
-        if ($anchor?->filter !== null) {
-            $allOptions->setFilter(self::allFilterOptions($anchor->filter, $req::class));
-        } else {
-            $allOptions->setNoFilter(new PBEmpty());
+        // the server-side filter axis — CREATE-only: the proto's
+        // UpdateReq.AllOptions has NO filter oneof (an $all group's filter is
+        // fixed at create; changing it means delete + re-create)
+        if ($req::class === CreateReq::class) {
+            if ($anchor?->filter !== null) {
+                $allOptions->setFilter(self::allFilterOptions($anchor->filter, $req::class));
+            } else {
+                $allOptions->setNoFilter(new PBEmpty());
+            }
         }
 
         $options->setAll($allOptions);
@@ -548,17 +551,7 @@ final class PersistentSubscriptionsProtocol
     private static function allFilterOptions(ReadFilter $filter, string $reqClass): object
     {
         $expression = new ($reqClass . '\\AllOptions\\FilterOptions\\Expression');
-        // the server filter INCLUDES matching events (wire-verified): the
-        // include direction maps 1:1 to the prefix list; the exclude direction
-        // is a negative-lookahead regex over the prefixes
-        if ($filter->include) {
-            foreach ($filter->strings as $prefix) {
-                $expression->getPrefix()[] = $prefix;
-            }
-        } else {
-            $alternatives = \implode('|', \array_map(static fn (string $prefix): string => \preg_quote($prefix, '/'), $filter->strings));
-            $expression->setRegex('^(?!(?:' . $alternatives . '))');
-        }
+        StreamsProtocol::applyExpression($expression, $filter); // same include/exclude shape
 
         $filterOptions = new ($reqClass . '\\AllOptions\\FilterOptions');
         match ($filter->kind) {

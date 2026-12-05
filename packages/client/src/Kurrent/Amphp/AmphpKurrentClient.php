@@ -495,54 +495,11 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
     public function subscribeToPersistentToAll(string $group, ?CallOptions $options = null): PersistentSubscription
     {
-        $cancellation = new DeferredCancellation();
-        $token = $cancellation->getCancellation();
-        $outbound = new AckOutbound(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readAllReq($group)));
-        $subscription = new AmphpPersistentSubscription($cancellation);
-
-        $pump = function () use ($group, $options, $subscription, $token, $cancellation, $outbound): \Generator {
-            $response = null;
-            try {
-                $response = $this->grpc(PersistentSubscriptionsProtocol::path('Read'), [], $options, $token, streaming: true, outbound: $outbound, client: $this->subscriptionHttpClient());
-                foreach (Protobuf::grpcFrames(self::bodyChunks($response, $token)) as $payload) {
-                    $parsed = PersistentSubscriptionsProtocol::parseReadResponse($payload);
-                    $event = ($parsed['type'] === 'event' && isset($parsed['event']))
-                        ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null)
-                        : null;
-                    if ($event !== null) {
-                        yield $event;
-                        continue;
-                    }
-
-                    match ($parsed['type'] ?? 'unknown') {
-                        'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
-                        'unknown' => null,
-                        default => throw new KurrentException('unexpected persistent ReadResp content type'),
-                    };
-                }
-                $this->assertCompleted($response, 'read persistent `$all` subscription');
-                throw new KurrentException('persistent subscription ended unexpectedly (the server closed the read stream)');
-            } catch (\Amp\CancelledException $error) {
-                if (!$cancellation->isCancelled()) {
-                    throw new ServiceUnavailableException('persistent subscription read was cancelled unexpectedly', previous: $error);
-                }
-            } catch (TimeoutException $error) {
-                throw new DeadlineExceededException($error->getMessage(), previous: $error);
-            } catch (\Amp\Http\Client\HttpException $error) {
-                throw new ServiceUnavailableException($error->getMessage(), previous: $error);
-            } finally {
-                if ($response !== null) {
-                    $response->getBody()->close();
-                }
-                $outbound->close();
-                \Amp\delay(0);
-                $cancellation->cancel();
-            }
-        };
-
-        $subscription->setPump($pump, $outbound);
-
-        return $subscription;
+        return $this->buildPersistentSubscription(
+            Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readAllReq($group)),
+            'read persistent `$all` subscription',
+            $options,
+        );
     }
 
     public function replayParkedToAll(string $group, ?CallOptions $options = null): void
@@ -647,12 +604,26 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
     public function subscribeToPersistent(string $stream, string $group, ?CallOptions $options = null): PersistentSubscription
     {
+        return $this->buildPersistentSubscription(
+            Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readReq($stream, $group)), // every request frame carries the 5-byte prefix
+            'read persistent subscription',
+            $options,
+        );
+    }
+
+    /**
+     * The ONE persistent-subscription assembly (stream + `$all` groups share
+     * it): a dedicated connection, the bidirectional Read exchange, and the
+     * teardown that EOFs the outbound before the RST.
+     */
+    private function buildPersistentSubscription(string $readReqFrame, string $readContext, ?CallOptions $options): PersistentSubscription
+    {
         $cancellation = new DeferredCancellation();
         $token = $cancellation->getCancellation();
-        $outbound = new AckOutbound(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readReq($stream, $group)));
+        $outbound = new AckOutbound($readReqFrame);
         $subscription = new AmphpPersistentSubscription($cancellation);
 
-        $pump = function () use ($stream, $group, $options, $subscription, $token, $cancellation, $outbound): \Generator {
+        $pump = function () use ($readContext, $options, $subscription, $token, $cancellation, $outbound): \Generator {
             $response = null;
             try {
                 $response = $this->grpc(PersistentSubscriptionsProtocol::path('Read'), [], $options, $token, streaming: true, outbound: $outbound, client: $this->subscriptionHttpClient());
@@ -676,7 +647,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         default => throw new KurrentException('unexpected persistent ReadResp content type'),
                     };
                 }
-                $this->assertCompleted($response, 'read persistent subscription');
+                $this->assertCompleted($response, $readContext);
                 throw new KurrentException('persistent subscription ended unexpectedly (the server closed the read stream)');
             } catch (\Amp\CancelledException $error) {
                 // stop() is the ONLY sanctioned terminator; a cancellation
@@ -1075,9 +1046,12 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     }
 
     /**
-     * Every seed as a probe target. A DNS-name seed expands to ALL of its A
-     * records (the classic multi-node bootstrap: one hostname, N node IPs) —
-     * IP literals and hosts that resolve to a single record pass through.
+     * Every seed as a probe target, in connection-string order. DNS-name
+     * seeds are NOT replaced by their resolved IPs: amphp's connector
+     * resolves and connects natively (multi-record names included), and TLS
+     * peer names must match the HOSTNAME the user wrote — a resolved IP
+     * would fail verification against any certificate issued for the name
+     * (wire-verified: the SAN-mismatch that killed the expansion attempt).
      *
      * @return list<string> `host:port` authorities
      */
@@ -1085,33 +1059,9 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     {
         $authorities = [];
         foreach ($this->connection->seeds as ['host' => $host, 'port' => $port]) {
-            $authority = \strpbrk($host, ':') !== false
+            $authorities[] = \strpbrk($host, ':') !== false
                 ? '[' . \trim($host, '[]') . ']' . ':' . $port
                 : $host . ':' . $port;
-
-            // an IP literal or an already-bracketed IPv6 seed passes through
-            if (\filter_var($host, \FILTER_VALIDATE_IP) !== false || $host !== \trim($host, '[]') && \str_starts_with($authority, '[')) {
-                $authorities[] = $authority;
-                continue;
-            }
-
-            // DNS name: expand to every A record (resolution failure keeps
-            // the hostname itself — the connector resolves it again per probe
-            // and reports a clearer error)
-            try {
-                $records = \Amp\Dns\dnsResolver()->resolve($host, \Amp\Dns\DnsRecord::A);
-                $expanded = false;
-                foreach ($records as $record) {
-                    $authorities[] = $record->getValue() . ':' . $port;
-                    $expanded = true;
-                }
-                if ($expanded) {
-                    continue;
-                }
-            } catch (\Throwable) {
-                // fall through: probe by hostname (the connector reports the error)
-            }
-            $authorities[] = $authority;
         }
 
         return $authorities;

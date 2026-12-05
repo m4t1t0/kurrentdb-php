@@ -22,10 +22,8 @@ sparse settings message).
    (ADR-0004 pattern; the frozen core stays untouched). v0.3 scope:
    STREAM-based groups — `createPersistentSubscription`,
    `updatePersistentSubscription` (settings required, matching the wire),
-   `deletePersistentSubscription`, `subscribeToPersistent`. Deliberately
-   deferred to later capabilities: `$all`-based groups (they carry their own
-   filter axis and settings shape), `ReplayParked`/`GetInfo`/`List`
-   management calls.
+   `deletePersistentSubscription`, `subscribeToPersistent`. The deferred
+   items ($all groups, management calls) shipped as ADR-0008.
 2. **Explicit ack/nack, not fire-and-forget.** The contract handle
    (`PersistentSubscription`) requires the consumer to `ack()` or `nack()`
    every delivery — unacked events redeliver after the group's message

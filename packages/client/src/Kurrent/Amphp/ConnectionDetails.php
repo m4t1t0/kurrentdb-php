@@ -43,7 +43,12 @@ final class ConnectionDetails
         private readonly null|\Closure $authorization,
     ) {}
 
-    /** Gossip discovery is needed for more than one seed, or an explicit node preference. */
+    /**
+     * Gossip discovery is needed for more than one seed or an explicit node
+     * preference. A single DNS-name seed needs none: amphp's connector
+     * resolves it (multi-record names included) and TLS peer names must
+     * match the hostname anyway.
+     */
     public function needsDiscovery(): bool
     {
         return \count($this->seeds) > 1 || $this->nodePreference !== 'leader';

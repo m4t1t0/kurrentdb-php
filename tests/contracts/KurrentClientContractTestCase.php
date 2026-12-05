@@ -798,6 +798,85 @@ abstract class KurrentClientContractTestCase extends TestCase
         $client->deletePersistentSubscription($stream, $group);
     }
 
+    public function testPersistentAllMaintenanceAndExcludeFilter(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribableToAll || !$client instanceof \Kurrent\PersistentSubscriptionsMaintenance) {
+            self::markTestSkipped('this implementation does not implement the $all persistent capabilities yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->append($stream, [\Kurrent\EventData::json('in1', [])], ExpectedStreamState::NoStream);
+
+        // EXCLUDE direction on the persistent axis: everything EXCEPT our
+        // stream (the negative-lookahead regex encoding) — nothing about our
+        // stream should ever be delivered
+        $client->createPersistentSubscriptionToAll($group, \Kurrent\PersistentAllOptions::fromStart()->withFilter(
+            new \Kurrent\ReadFilter(\Kurrent\ReadFilterKind::StreamName, [$stream], include: false),
+        ));
+
+        $sub = $client->subscribeToPersistentToAll($group);
+        $appender = \Amp\async(function () use ($stream): void {
+            \Amp\delay(0.5);
+            $this->createClient()->append($stream, [\Kurrent\EventData::json('in2', [])], 0);
+        });
+        // bounded consumption: the exclude filter means OUR stream's events
+        // never arrive — a loop waiting for one would hang forever (the
+        // correct assertion is "collect for a window, our stream never appears")
+        $canceller = \Amp\async(function () use ($sub): void {
+            \Amp\delay(2.0);
+            $sub->stop();
+        });
+
+        $excludedSeen = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName === $stream) {
+                $excludedSeen[] = $resolved->eventType;
+            }
+        }
+        $canceller->await();
+        $appender->await();
+
+        self::assertSame([], $excludedSeen, 'the exclude direction keeps our stream out of the $all group entirely');
+
+        // maintenance across the $all axis
+        $info = $client->getPersistentSubscriptionInfoToAll($group);
+        self::assertSame($group, $info->groupName);
+        self::assertSame('$all', $info->eventSource, 'the $all group\'s event source is the literal "$all"');
+
+        $groups = \array_map(static fn (\Kurrent\PersistentSubscriptionInfo $info): string => $info->groupName, $client->listPersistentSubscriptions());
+        self::assertContains($group, $groups, 'the $all group appears in the database-wide list');
+
+        // an $all group\'s parked messages replay as a no-op on a fresh group
+        $client->replayParkedToAll($group);
+
+        $client->deletePersistentSubscriptionToAll($group);
+    }
+
+    public function testCreateAllTwiceFailsLoudlyAndCoveredUpdateRuns(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribableToAll) {
+            self::markTestSkipped('this implementation does not implement the $all persistent-subscription capability yet');
+        }
+
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->createPersistentSubscriptionToAll($group);
+
+        try {
+            $client->createPersistentSubscriptionToAll($group);
+            self::fail('creating an existing $all group must fail loudly (ALREADY_EXISTS)');
+        } catch (\Kurrent\Exception\KurrentException $exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        // the update path (anchor change + settings) — exercised end-to-end
+        $client->updatePersistentSubscriptionToAll($group, \Kurrent\PersistentAllOptions::fromEnd(), new \Kurrent\PersistentSubscriptionSettings(messageTimeoutMs: 5_000));
+        $client->deletePersistentSubscriptionToAll($group);
+    }
+
     private static function readBack(\Kurrent\KurrentClientInterface $client, string $stream): string
     {
         $events = $client->readAll($stream);

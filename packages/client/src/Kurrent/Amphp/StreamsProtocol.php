@@ -229,17 +229,7 @@ final class StreamsProtocol
     private static function filterOptions(ReadFilter $filter): ReadReq\Options\FilterOptions
     {
         $expression = new ReadReq\Options\FilterOptions\Expression();
-        // the server filter INCLUDES matching events (wire-verified): the
-        // include direction maps 1:1 to the prefix list; the exclude direction
-        // is a negative-lookahead regex over the prefixes
-        if ($filter->include) {
-            foreach ($filter->strings as $prefix) {
-                $expression->getPrefix()[] = $prefix;
-            }
-        } else {
-            $alternatives = \implode('|', \array_map(static fn (string $prefix): string => \preg_quote($prefix, '/'), $filter->strings));
-            $expression->setRegex('^(?!(?:' . $alternatives . '))');
-        }
+        self::applyExpression($expression, $filter);
 
         $filterOptions = new ReadReq\Options\FilterOptions();
         match ($filter->kind) {
@@ -465,6 +455,25 @@ final class StreamsProtocol
             $options->setSubscription(new ReadReq\Options\SubscriptionOptions());
         } else {
             $options->setCount($count);
+        }
+    }
+
+    /**
+     * The filter EXPRESSION shape shared by every FilterOptions (streams
+     * reads AND persistent $all groups — same include/exclude semantics):
+     * the server filter INCLUDES matching events (wire-verified), so the
+     * include direction maps 1:1 to the prefix list and the exclude direction
+     * is a negative-lookahead regex over the prefixes.
+     */
+    public static function applyExpression(object $expression, ReadFilter $filter): void
+    {
+        if ($filter->include) {
+            foreach ($filter->strings as $prefix) {
+                $expression->getPrefix()[] = $prefix;
+            }
+        } else {
+            $alternatives = \implode('|', \array_map(static fn (string $prefix): string => \preg_quote($prefix, '/'), $filter->strings));
+            $expression->setRegex('^(?!(?:' . $alternatives . '))');
         }
     }
 
