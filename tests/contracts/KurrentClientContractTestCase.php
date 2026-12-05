@@ -705,4 +705,105 @@ abstract class KurrentClientContractTestCase extends TestCase
         self::assertSame(['s1'], $types, 'stop() inside the loop ends the iteration cleanly');
         $client->deletePersistentSubscription($stream, $group);
     }
+
+    // --- persistent $all groups + maintenance (v0.4 capability interfaces) ---
+
+    public function testPersistentAllGroupLifecycleWithServerSideFilter(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribableToAll) {
+            self::markTestSkipped('this implementation does not implement the $all persistent-subscription capability yet');
+        }
+
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        // anchor at START with the server-side filter scoped to our streams:
+        // the group only ever sees events whose stream matches the prefix
+        $client->createPersistentSubscriptionToAll($group, \Kurrent\PersistentAllOptions::fromStart()->withFilter(
+            new \Kurrent\ReadFilter(\Kurrent\ReadFilterKind::StreamName, [$this->newStreamName()], include: true),
+        ));
+        $client->deletePersistentSubscriptionToAll($group);
+        $client->createPersistentSubscriptionToAll($group);
+        $client->deletePersistentSubscriptionToAll($group);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testPersistentAllGroupDeliversFilteredEventsAndAcks(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribableToAll) {
+            self::markTestSkipped('this implementation does not implement the $all persistent-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->append($stream, [\Kurrent\EventData::json('a1', [])], ExpectedStreamState::NoStream);
+        $client->createPersistentSubscriptionToAll($group, \Kurrent\PersistentAllOptions::fromStart()->withFilter(
+            new \Kurrent\ReadFilter(\Kurrent\ReadFilterKind::StreamName, [$stream], include: true),
+        ));
+
+        $sub = $client->subscribeToPersistentToAll($group);
+        $appender = \Amp\async(function () use ($stream): void {
+            \Amp\delay(0.5);
+            $this->createClient()->append($stream, [\Kurrent\EventData::json('a2', [])], 0);
+        });
+
+        $types = [];
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $types[] = $resolved->eventType;
+            $sub->ack($resolved);
+            if (\count($types) >= 2) {
+                $sub->stop();
+                break;
+            }
+        }
+        $appender->await();
+
+        self::assertSame(['a1', 'a2'], $types, 'the $all group\'s server-side filter scoped delivery, historical + live');
+        $client->deletePersistentSubscriptionToAll($group);
+    }
+
+    public function testPersistentSubscriptionMaintenanceRoundtrip(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscriptionsMaintenance) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription maintenance capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->append($stream, [\Kurrent\EventData::json('m1', [])], ExpectedStreamState::NoStream);
+        $client->createPersistentSubscription($stream, $group);
+
+        $info = $client->getPersistentSubscriptionInfo($stream, $group);
+        self::assertSame($group, $info->groupName);
+        self::assertSame($stream, $info->eventSource);
+        self::assertSame('m1', self::readBack($client, $stream));
+
+        // list: our group is in the database-wide list AND the stream-scoped list
+        $all = $client->listPersistentSubscriptions();
+        \assert($all !== []);
+        $groups = \array_map(static fn (\Kurrent\PersistentSubscriptionInfo $info): string => $info->groupName, $all);
+        \assert($groups !== []);
+        self::assertContains($group, $groups, 'the database-wide list contains the group');
+        $forStream = $client->listPersistentSubscriptionsForStream($stream);
+        self::assertCount(1, $forStream, 'the stream-scoped list has exactly our group');
+        self::assertSame($group, $forStream[0]->groupName);
+
+        // replay parked (nothing parked on a fresh group — a no-op that must succeed)
+        $client->replayParked($stream, $group);
+        $client->deletePersistentSubscription($stream, $group);
+    }
+
+    private static function readBack(\Kurrent\KurrentClientInterface $client, string $stream): string
+    {
+        $events = $client->readAll($stream);
+        \assert($events !== []);
+        \assert($events[0] instanceof \Kurrent\ResolvedEvent);
+
+        return $events[0]->eventType;
+    }
 }

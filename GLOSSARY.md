@@ -136,9 +136,17 @@ unacked event comes back after the group's message timeout.
 _Avoid_: treating delivery as acknowledged (at-least-once delivery: an
 unacked event IS redelivered)
 
+**$all persistent group**:
+A persistent group anchored on the GLOBAL log (position/start/end — the
+anchor is INCLUSIVE) with an optional server-side filter axis. Lives on
+`PersistentSubscribableToAll` (the stream-based `PersistentSubscribable`
+stays unchanged).
+_Avoid_: "stream group with an empty stream name" (it is its own axis)
+
 **Parked message**:
 An event the group gave up on (max retries reached, or nacked Park); it
-stays server-side for manual replay (`ReplayParked` — a later capability).
+stays server-side until replayed (`replayParked`/`replayParkedToAll` — the
+maintenance capability).
 
 **SubscribeOptions**:
 The catch-up anchor value object: `SubscribeOptions::stream($revision, ...)` / `::all($position, ...)`, `fromEnd` (live-only), `resolveLinks`, `filter`. THE WIRE NAME COLLIDES: the proto's `ReadReq.Options.SubscriptionOptions` is a DIFFERENT thing (the count_option oneof member that switches the read into subscription mode).

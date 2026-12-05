@@ -93,6 +93,20 @@ final class TlsAuthTest extends TestCase
         self::assertSame(0, $client->currentVersion($stream), 'reads bind to the gossip-discovered node');
     }
 
+    public function testDnsSeedExpandsToAllRecordsAndBindsTheHealthyNode(): void
+    {
+        // `discovery-test` resolves to BOTH compose nodes' IPs (compose
+        // aliases); the TLS-only node rejects the plaintext gossip probe, so
+        // discovery must expand the DNS seed, probe both, and bind the
+        // healthy one — the classic single-hostname multi-node bootstrap
+        $client = new AmphpKurrentClient('kurrentdb://discovery-test:2113?Tls=false');
+        $stream = 'discovery-' . \bin2hex(\random_bytes(4));
+
+        $commit = $client->append($stream, [\Kurrent\EventData::json('dns-expanded', [])], ExpectedStreamState::NoStream);
+        self::assertGreaterThan(0, $commit);
+        self::assertSame(0, $client->currentVersion($stream), 'reads bind to the gossip-verified node behind the DNS name');
+    }
+
     public function testNodePreferenceLeaderOnASingleNodeWorks(): void
     {
         // nodePreference=leader implies gossip discovery even on one seed —

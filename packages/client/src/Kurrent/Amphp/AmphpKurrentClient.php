@@ -27,7 +27,11 @@ use Kurrent\Exception\StreamDeletedException;
 use Kurrent\Exception\UnsupportedOperationException;
 use Kurrent\KurrentClientInterface;
 use Kurrent\Position;
+use Kurrent\PersistentAllOptions;
 use Kurrent\PersistentSubscribable;
+use Kurrent\PersistentSubscribableToAll;
+use Kurrent\PersistentSubscriptionInfo;
+use Kurrent\PersistentSubscriptionsMaintenance;
 use Kurrent\PersistentSubscription;
 use Kurrent\PersistentSubscriptionSettings;
 use Kurrent\ReadFilter;
@@ -43,7 +47,9 @@ use Kurrent\ResolvedEvent;
  * `reader`, `readAllEvents`, `deleteStream`, `tombstoneStream`,
  * `currentVersion`, `globalCommitPosition` — plus the v0.3 capabilities
  * {@see CatchupSubscribable} (catch-up subscriptions) and
- * {@see PersistentSubscribable} (persistent subscription groups). No
+ * {@see PersistentSubscribable} (persistent subscription groups) — and the
+ * v0.4 capabilities {@see PersistentSubscribableToAll} ($all groups) and
+ * {@see PersistentSubscriptionsMaintenance} (inspection/replay). No
  * {@see UnsupportedOperationException} remains on this implementation.
  *
  * gRPC over cleartext HTTP/2 (prior knowledge) via amphp/http-client 5.x —
@@ -51,7 +57,7 @@ use Kurrent\ResolvedEvent;
  * calls, one DATA chunk per frame + half-close, trailers carry the final
  * grpc-status, `requires-leader: true` on appends.
  */
-final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscribable, PersistentSubscribable
+final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscribable, PersistentSubscribable, \Kurrent\PersistentSubscribableToAll, \Kurrent\PersistentSubscriptionsMaintenance
 {
     private ?HttpClient $client = null;
     private bool $serverReady = false;
@@ -450,6 +456,179 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             ], $options);
             $this->discardBody($response, $context);
         });
+    }
+
+    // --- persistent $all groups + maintenance (v0.4 capabilities) ------------
+
+    public function createPersistentSubscriptionToAll(string $group, ?PersistentAllOptions $anchor = null, ?PersistentSubscriptionSettings $settings = null, ?CallOptions $options = null): void
+    {
+        $this->sync(function () use ($group, $anchor, $settings, $options): void {
+            $context = \sprintf('create persistent subscription "$all/%s"', $group);
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('Create'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::createAllReq($group, $anchor, $settings ?? PersistentSubscriptionSettings::default())),
+            ], $options);
+            $this->discardBody($response, $context);
+        });
+    }
+
+    public function updatePersistentSubscriptionToAll(string $group, ?PersistentAllOptions $anchor, PersistentSubscriptionSettings $settings, ?CallOptions $options = null): void
+    {
+        $this->sync(function () use ($group, $anchor, $settings, $options): void {
+            $context = \sprintf('update persistent subscription "$all/%s"', $group);
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('Update'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::updateAllReq($group, $anchor, $settings)),
+            ], $options);
+            $this->discardBody($response, $context);
+        });
+    }
+
+    public function deletePersistentSubscriptionToAll(string $group, ?CallOptions $options = null): void
+    {
+        $this->sync(function () use ($group, $options): void {
+            $context = \sprintf('delete persistent subscription "$all/%s"', $group);
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('Delete'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::deleteAllReq($group)),
+            ], $options);
+            $this->discardBody($response, $context);
+        });
+    }
+
+    public function subscribeToPersistentToAll(string $group, ?CallOptions $options = null): PersistentSubscription
+    {
+        $cancellation = new DeferredCancellation();
+        $token = $cancellation->getCancellation();
+        $outbound = new AckOutbound(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readAllReq($group)));
+        $subscription = new AmphpPersistentSubscription($cancellation);
+
+        $pump = function () use ($group, $options, $subscription, $token, $cancellation, $outbound): \Generator {
+            $response = null;
+            try {
+                $response = $this->grpc(PersistentSubscriptionsProtocol::path('Read'), [], $options, $token, streaming: true, outbound: $outbound, client: $this->subscriptionHttpClient());
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response, $token)) as $payload) {
+                    $parsed = PersistentSubscriptionsProtocol::parseReadResponse($payload);
+                    $event = ($parsed['type'] === 'event' && isset($parsed['event']))
+                        ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null)
+                        : null;
+                    if ($event !== null) {
+                        yield $event;
+                        continue;
+                    }
+
+                    match ($parsed['type'] ?? 'unknown') {
+                        'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
+                        'unknown' => null,
+                        default => throw new KurrentException('unexpected persistent ReadResp content type'),
+                    };
+                }
+                $this->assertCompleted($response, 'read persistent `$all` subscription');
+                throw new KurrentException('persistent subscription ended unexpectedly (the server closed the read stream)');
+            } catch (\Amp\CancelledException $error) {
+                if (!$cancellation->isCancelled()) {
+                    throw new ServiceUnavailableException('persistent subscription read was cancelled unexpectedly', previous: $error);
+                }
+            } catch (TimeoutException $error) {
+                throw new DeadlineExceededException($error->getMessage(), previous: $error);
+            } catch (\Amp\Http\Client\HttpException $error) {
+                throw new ServiceUnavailableException($error->getMessage(), previous: $error);
+            } finally {
+                if ($response !== null) {
+                    $response->getBody()->close();
+                }
+                $outbound->close();
+                \Amp\delay(0);
+                $cancellation->cancel();
+            }
+        };
+
+        $subscription->setPump($pump, $outbound);
+
+        return $subscription;
+    }
+
+    public function replayParkedToAll(string $group, ?CallOptions $options = null): void
+    {
+        $this->sync(function () use ($group, $options): void {
+            $context = \sprintf('replay parked messages "$all/%s"', $group);
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('ReplayParked'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::replayParkedAllReq($group)),
+            ], $options);
+            $this->discardBody($response, $context);
+        });
+    }
+
+    public function replayParked(string $stream, string $group, ?CallOptions $options = null): void
+    {
+        $this->sync(function () use ($stream, $group, $options): void {
+            $context = \sprintf('replay parked messages "%s/%s"', $stream, $group);
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('ReplayParked'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::replayParkedReq($stream, $group)),
+            ], $options);
+            $this->discardBody($response, $context);
+        });
+    }
+
+    public function getPersistentSubscriptionInfo(string $stream, string $group, ?CallOptions $options = null): PersistentSubscriptionInfo
+    {
+        $info = null;
+        $this->sync(function () use (&$info, $stream, $group, $options): void {
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('GetInfo'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::getInfoReq($stream, $group)),
+            ], $options);
+            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                $info = PersistentSubscriptionsProtocol::parseGetInfoResponse($frame);
+            }
+            $this->assertCompleted($response, \sprintf('persistent subscription info "%s/%s"', $stream, $group));
+        });
+
+        return $info ?? throw new KurrentException('persistent subscription info returned no data');
+    }
+
+    public function getPersistentSubscriptionInfoToAll(string $group, ?CallOptions $options = null): PersistentSubscriptionInfo
+    {
+        $info = null;
+        $this->sync(function () use (&$info, $group, $options): void {
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('GetInfo'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::getInfoAllReq($group)),
+            ], $options);
+            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                $info = PersistentSubscriptionsProtocol::parseGetInfoResponse($frame);
+            }
+            $this->assertCompleted($response, \sprintf('persistent subscription info "$all/%s"', $group));
+        });
+
+        return $info ?? throw new KurrentException('persistent subscription info returned no data');
+    }
+
+    public function listPersistentSubscriptions(?CallOptions $options = null): array
+    {
+        $rows = null;
+        $this->sync(function () use (&$rows, $options): void {
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('List'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::listReq()),
+            ], $options);
+            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                $rows = PersistentSubscriptionsProtocol::parseListResponse($frame);
+            }
+            $this->assertCompleted($response, 'list persistent subscriptions');
+        });
+
+        return $rows ?? [];
+    }
+
+    public function listPersistentSubscriptionsForStream(string $stream, ?CallOptions $options = null): array
+    {
+        $rows = null;
+        $this->sync(function () use (&$rows, $stream, $options): void {
+            $response = $this->grpc(PersistentSubscriptionsProtocol::path('List'), [
+                Protobuf::grpcFrame(PersistentSubscriptionsProtocol::listForStreamReq($stream)),
+            ], $options);
+            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                $rows = PersistentSubscriptionsProtocol::parseListResponse($frame);
+            }
+            $this->assertCompleted($response, \sprintf('list persistent subscriptions "%s"', $stream));
+        });
+
+        return $rows ?? [];
     }
 
     /**
@@ -851,10 +1030,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     {
         $candidates = [];
         $lastOutcome = '';
-        foreach ($this->connection->seeds as ['host' => $host, 'port' => $port]) {
-            $seedAuthority = \strpbrk($host, ':') !== false
-                ? '[' . \trim($host, '[]') . ']' . ':' . $port
-                : $host . ':' . $port;
+        foreach ($this->seedAuthorities() as $seedAuthority) {
             try {
                 // a FRESH connection per gossip probe: a poisoned/unreachable
                 // seed must not contaminate the shared pool
@@ -888,10 +1064,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
         // gossip unreachable or no member verified: the seeds themselves are
         // the fallback candidates (official-client behavior)
-        foreach ($this->connection->seeds as ['host' => $host, 'port' => $port]) {
-            $seedAuthority = \strpbrk($host, ':') !== false
-                ? '[' . \trim($host, '[]') . ']' . ':' . $port
-                : $host . ':' . $port;
+        foreach ($this->seedAuthorities() as $seedAuthority) {
             if ($this->healthy($seedAuthority)) {
                 $this->authority = $seedAuthority;
                 return;
@@ -899,6 +1072,49 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         }
 
         throw new ServiceUnavailableException(\sprintf('cluster discovery failed: no reachable candidate (last gossip outcome: %s)', $lastOutcome === '' ? 'none' : $lastOutcome));
+    }
+
+    /**
+     * Every seed as a probe target. A DNS-name seed expands to ALL of its A
+     * records (the classic multi-node bootstrap: one hostname, N node IPs) —
+     * IP literals and hosts that resolve to a single record pass through.
+     *
+     * @return list<string> `host:port` authorities
+     */
+    private function seedAuthorities(): array
+    {
+        $authorities = [];
+        foreach ($this->connection->seeds as ['host' => $host, 'port' => $port]) {
+            $authority = \strpbrk($host, ':') !== false
+                ? '[' . \trim($host, '[]') . ']' . ':' . $port
+                : $host . ':' . $port;
+
+            // an IP literal or an already-bracketed IPv6 seed passes through
+            if (\filter_var($host, \FILTER_VALIDATE_IP) !== false || $host !== \trim($host, '[]') && \str_starts_with($authority, '[')) {
+                $authorities[] = $authority;
+                continue;
+            }
+
+            // DNS name: expand to every A record (resolution failure keeps
+            // the hostname itself — the connector resolves it again per probe
+            // and reports a clearer error)
+            try {
+                $records = \Amp\Dns\dnsResolver()->resolve($host, \Amp\Dns\DnsRecord::A);
+                $expanded = false;
+                foreach ($records as $record) {
+                    $authorities[] = $record->getValue() . ':' . $port;
+                    $expanded = true;
+                }
+                if ($expanded) {
+                    continue;
+                }
+            } catch (\Throwable) {
+                // fall through: probe by hostname (the connector reports the error)
+            }
+            $authorities[] = $authority;
+        }
+
+        return $authorities;
     }
 
     /**

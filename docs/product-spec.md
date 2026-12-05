@@ -118,10 +118,13 @@ and `<gh-handle>/kurrentdb-client`, built around the
   (leader/follower/random/readonlyreplica) — the client probes each seed's
   gossip service, ranks the members, verifies candidates with a bounded
   health check, and binds to a reachable node (seeds are the fallback).
-  Deferred to a later capability: `$all`-based persistent groups (with
-  their own filter axis), ReplayParked/GetInfo/List management calls,
-  automatic re-resolution on leader changes (the typed NotLeaderException
-  redirect stays the caller's tool).
+  `$all`-based persistent groups shipped too (`PersistentSubscribableToAll`:
+  anchor position/start/end + the server-side filter axis, replay, and
+  maintenance — `PersistentSubscriptionsMaintenance`: ReplayParked/GetInfo/
+  List across both axes), and DNS-expanded discovery (a seed hostname
+  resolving to N nodes bootstraps all of them). Deferred to a later
+  capability: automatic re-resolution on leader changes (the typed
+  NotLeaderException redirect stays the caller's tool).
 - **v1.0 (definition of done)**: core API parity with the Python
   `kurrentdbclient` — append with expected state, single-stream + `$all`
   reads, both subscription types, typed exceptions, blocking facade — plus

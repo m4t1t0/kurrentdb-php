@@ -8,6 +8,8 @@ use Kurrent\Amphp\PersistentSubscriptionsProtocol;
 use Kurrent\ConsumerStrategy;
 use Kurrent\NackAction;
 use Kurrent\PersistentSubscriptionSettings;
+use Kurrent\ReadFilter;
+use Kurrent\ReadFilterKind;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -68,6 +70,51 @@ final class PersistentSubscriptionsWireTest extends TestCase
 
         self::assertStringContainsString('18f403', $hex, 'buffer_size=500 (Options field 3, the official default)');
         self::assertStringContainsString('22020a00', $hex, 'uuid_option structured (Options field 4 — REQUIRED by 26.x servers, §5.9)');
+    }
+
+    public function testAllGroupRequestsCarryAnchorAndFilter(): void
+    {
+        $hex = \bin2hex(PersistentSubscriptionsProtocol::createAllReq('workers', null, new PersistentSubscriptionSettings()));
+        self::assertStringContainsString('1a00', $hex, 'end anchor (AllOptions field 3, empty) is the default');
+        self::assertStringContainsString('2a00', $hex, 'no_filter (AllOptions field 5, empty) explicit when unfiltered');
+
+        $startFiltered = \bin2hex(PersistentSubscriptionsProtocol::createAllReq(
+            'workers',
+            \Kurrent\PersistentAllOptions::fromStart()->withFilter(new ReadFilter(ReadFilterKind::StreamName, ['contract-'], include: true)),
+            null,
+        ));
+        self::assertStringContainsString('1200', $startFiltered, 'start anchor (AllOptions field 2, empty) — 0x12 = field 2 LEN');
+        self::assertStringContainsString('2211', $startFiltered, 'filter (AllOptions field 4) present with the server-side filter');
+        self::assertStringContainsString('2200', $startFiltered, 'window (FilterOptions field 4, empty) — the server requires a window');
+        self::assertStringContainsString('636f6e74726163742d', $startFiltered, 'the prefix list rides the expression');
+
+        $positionHex = \bin2hex(PersistentSubscriptionsProtocol::createAllReq(
+            'workers',
+            \Kurrent\PersistentAllOptions::fromPosition(new \Kurrent\Position(1000, 990)),
+            null,
+        ));
+        self::assertStringContainsString('2a0a', $positionHex, 'AllOptions (field 5) carries the position anchor');
+        self::assertStringContainsString('08e807', $positionHex, 'commit=1000 (Position field 1)');
+        self::assertStringContainsString('10de07', $positionHex, 'prepare=990 (Position field 2)');
+    }
+
+    public function testManagementRequestsCarryTheirOptions(): void
+    {
+        $replay = \bin2hex(PersistentSubscriptionsProtocol::replayParkedReq('orders-42', 'workers'));
+        self::assertStringContainsString('6f72646572732d3432', $replay, 'stream_identifier (ReplayParkedReq.Options field 2)');
+        self::assertStringContainsString('2a00', $replay, 'no_limit (field 5, empty) — replay everything');
+
+        $replayAll = \bin2hex(PersistentSubscriptionsProtocol::replayParkedAllReq('workers'));
+        self::assertStringContainsString('1a00', $replayAll, 'all (field 3, empty) on the $all axis');
+
+        $listAll = \bin2hex(PersistentSubscriptionsProtocol::listReq());
+        self::assertSame('0a020a00', $listAll, 'list_all_subscriptions (ListReq.Options field 1, empty)');
+
+        $listStream = \bin2hex(PersistentSubscriptionsProtocol::listForStreamReq('orders-42'));
+        self::assertStringContainsString('120d', $listStream, 'list_for_stream (ListReq.Options field 2) present');
+
+        $getInfo = \bin2hex(PersistentSubscriptionsProtocol::getInfoAllReq('workers'));
+        self::assertStringContainsString('1200', $getInfo, 'all (GetInfoReq.Options field 2, empty) on the $all axis');
     }
 
     public function testAckAndNackCarryCorrelationIdAndEventId(): void

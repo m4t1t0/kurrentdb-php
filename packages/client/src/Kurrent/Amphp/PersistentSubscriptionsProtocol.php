@@ -6,15 +6,25 @@ namespace Kurrent\Amphp;
 
 use Event_store\Client\PBEmpty;
 use Event_store\Client\Persistent_subscriptions\CreateReq;
+use Event_store\Client\Persistent_subscriptions\GetInfoReq;
+use Event_store\Client\Persistent_subscriptions\GetInfoResp;
+use Event_store\Client\Persistent_subscriptions\ListReq;
+use Event_store\Client\Persistent_subscriptions\ListResp;
 use Event_store\Client\Persistent_subscriptions\DeleteReq;
 use Event_store\Client\Persistent_subscriptions\ReadReq;
+use Event_store\Client\Persistent_subscriptions\ReplayParkedReq;
+use Event_store\Client\Persistent_subscriptions\SubscriptionInfo;
 use Event_store\Client\Persistent_subscriptions\UpdateReq;
 use Event_store\Client\Persistent_subscriptions\ReadResp;
 use Event_store\Client\StreamIdentifier;
 use Event_store\Client\UUID;
 use Kurrent\ConsumerStrategy;
+use Kurrent\PersistentAllOptions;
+use Kurrent\PersistentSubscriptionInfo;
 use Kurrent\Exception\KurrentException;
 use Kurrent\NackAction;
+use Kurrent\ReadFilter;
+use Kurrent\ReadFilterKind;
 use Kurrent\PersistentSubscriptionSettings;
 
 /**
@@ -284,5 +294,280 @@ final class PersistentSubscriptionsProtocol
         $s->setNamedConsumerStrategy(constant("$strategyClass::" . $settings->namedConsumerStrategy->name));
 
         return $s;
+    }
+
+    // --- $all groups (PersistentSubscribableToAll) ---------------------------
+
+    /** CreateReq for an $all group: options{all=5, group_name=2, settings=3}. */
+    public static function createAllReq(string $group, ?PersistentAllOptions $anchor, ?PersistentSubscriptionSettings $settings): string
+    {
+        $req = new CreateReq();
+        self::managementAllOptions($req, $group, $anchor, $settings, CreateReq\Settings::class, CreateReq\ConsumerStrategy::class);
+
+        return $req->serializeToString();
+    }
+
+    /** UpdateReq for an $all group: options{all=5, group_name=2, settings=3} — settings REQUIRED. */
+    public static function updateAllReq(string $group, ?PersistentAllOptions $anchor, PersistentSubscriptionSettings $settings): string
+    {
+        $req = new UpdateReq();
+        self::managementAllOptions($req, $group, $anchor, $settings, UpdateReq\Settings::class, UpdateReq\ConsumerStrategy::class);
+
+        return $req->serializeToString();
+    }
+
+    /** DeleteReq for an $all group: options{all=3, group_name=2}. */
+    public static function deleteAllReq(string $group): string
+    {
+        $options = new DeleteReq\Options();
+        $options->setAll(new PBEmpty());
+        $options->setGroupName($group);
+
+        $req = new DeleteReq();
+        $req->setOptions($options);
+
+        return $req->serializeToString();
+    }
+
+    /** ReadReq for an $all group: options{all=5, group_name=2, buffer_size=3, uuid_option=4}. */
+    public static function readAllReq(string $group): string
+    {
+        $options = new ReadReq\Options();
+        $options->setAll(new PBEmpty());
+        $options->setGroupName($group);
+        $options->setBufferSize(500);
+        $options->setUuidOption((new ReadReq\Options\UUIDOption())->setStructured(new PBEmpty()));
+
+        $req = new ReadReq();
+        $req->setOptions($options);
+
+        return $req->serializeToString();
+    }
+
+    /** ReplayParkedReq for an $all group: options{group_name=1, all=3, no_limit=5}. */
+    public static function replayParkedAllReq(string $group): string
+    {
+        $options = new ReplayParkedReq\Options();
+        $options->setGroupName($group);
+        $options->setAll(new PBEmpty());
+        $options->setNoLimit(new PBEmpty());
+
+        $req = new ReplayParkedReq();
+        $req->setOptions($options);
+
+        return $req->serializeToString();
+    }
+
+    /** ReplayParkedReq for a stream group: options{group_name=1, stream_identifier=2, no_limit=5}. */
+    public static function replayParkedReq(string $stream, string $group): string
+    {
+        $options = new ReplayParkedReq\Options();
+        $options->setGroupName($group);
+        $options->setStreamIdentifier(self::streamIdentifier($stream));
+        $options->setNoLimit(new PBEmpty());
+
+        $req = new ReplayParkedReq();
+        $req->setOptions($options);
+
+        return $req->serializeToString();
+    }
+
+    /** GetInfoReq for a stream group: options{stream_identifier=1, group_name=3}. */
+    public static function getInfoReq(string $stream, string $group): string
+    {
+        $options = new GetInfoReq\Options();
+        $options->setStreamIdentifier(self::streamIdentifier($stream));
+        $options->setGroupName($group);
+
+        $req = new GetInfoReq();
+        $req->setOptions($options);
+
+        return $req->serializeToString();
+    }
+
+    /** GetInfoReq for an $all group: options{all=2, group_name=3}. */
+    public static function getInfoAllReq(string $group): string
+    {
+        $options = new GetInfoReq\Options();
+        $options->setAll(new PBEmpty());
+        $options->setGroupName($group);
+
+        $req = new GetInfoReq();
+        $req->setOptions($options);
+
+        return $req->serializeToString();
+    }
+
+    /** ListReq: every group (list_all_subscriptions=1). */
+    public static function listReq(): string
+    {
+        $options = new ListReq\Options();
+        $options->setListAllSubscriptions(new PBEmpty());
+
+        $req = new ListReq();
+        $req->setOptions($options);
+
+        return $req->serializeToString();
+    }
+
+    /** ListReq: every group on one stream (list_for_stream=2, stream=1). */
+    public static function listForStreamReq(string $stream): string
+    {
+        $streamOption = new ListReq\StreamOption();
+        $streamOption->setStream(self::streamIdentifier($stream));
+
+        $options = new ListReq\Options();
+        $options->setListForStream($streamOption);
+
+        $req = new ListReq();
+        $req->setOptions($options);
+
+        return $req->serializeToString();
+    }
+
+    /**
+     * Parse ListResp{repeated SubscriptionInfo subscriptions=1} into the
+     * contract VO rows.
+     *
+     * @return list<PersistentSubscriptionInfo>
+     */
+    public static function parseListResponse(string $msg): array
+    {
+        $resp = new ListResp();
+        try {
+            $resp->mergeFromString($msg);
+        } catch (\Exception $error) {
+            throw new KurrentException('malformed persistent ListResp frame', 0, $error);
+        }
+
+        $rows = [];
+        foreach ($resp->getSubscriptions() as $info) {
+            $rows[] = self::parseSubscriptionInfo($info);
+        }
+
+        return $rows;
+    }
+
+    /** GetInfoResp{SubscriptionInfo subscription=1} -> contract VO. */
+    public static function parseGetInfoResponse(string $msg): PersistentSubscriptionInfo
+    {
+        $resp = new GetInfoResp();
+        try {
+            $resp->mergeFromString($msg);
+        } catch (\Exception $error) {
+            throw new KurrentException('malformed persistent GetInfoResp frame', 0, $error);
+        }
+
+        return self::parseSubscriptionInfo($resp->getSubscriptionInfo());
+    }
+
+    /**
+     * SubscriptionInfo -> PersistentSubscriptionInfo (the operational subset;
+     * the proto row\'s buffer diagnostics stay server-internal).
+     */
+    private static function parseSubscriptionInfo(SubscriptionInfo $info): PersistentSubscriptionInfo
+    {
+        $connections = [];
+        foreach ($info->getConnections() as $connection) {
+            $connections[] = [
+                'from' => (string) $connection->getFrom(),
+                'username' => (string) $connection->getUsername(),
+                'averageItemsPerSecond' => $connection->getAverageItemsPerSecond(),
+                'totalItems' => $connection->getTotalItems(),
+                'availableSlots' => $connection->getAvailableSlots(),
+            ];
+        }
+
+        $source = $info->getEventSource();
+
+        return new PersistentSubscriptionInfo(
+            eventSource: $source === '' ? null : $source,
+            groupName: $info->getGroupName(),
+            status: $info->getStatus(),
+            lastCheckpointedEventPosition: $info->getLastCheckpointedEventPosition() === '' ? null : $info->getLastCheckpointedEventPosition(),
+            lastKnownEventPosition: $info->getLastKnownEventPosition() === '' ? null : $info->getLastKnownEventPosition(),
+            resolveLinks: $info->getResolveLinkTos(),
+            startFrom: $info->getStartFrom() === '' ? null : $info->getStartFrom(),
+            messageTimeoutMs: $info->getMessageTimeoutMilliseconds(),
+            maxRetryCount: $info->getMaxRetryCount(),
+            namedConsumerStrategy: $info->getNamedConsumerStrategy() === '' ? null : $info->getNamedConsumerStrategy(),
+            parkedMessageCount: $info->getParkedMessageCount(),
+            totalInFlightMessages: $info->getTotalInFlightMessages(),
+            averagePerSecond: $info->getAveragePerSecond(),
+            totalItems: $info->getTotalItems(),
+            connections: $connections,
+        );
+    }
+
+    /**
+     * The $all management options share the create/update shape:
+     * options{all=5 (CreateReq) | 5 (UpdateReq), group_name=2, settings=3},
+     * with AllOptions{position=1|start=2|end=3, filter=4|no_filter=5}.
+     */
+    private static function managementAllOptions(object $req, string $group, ?PersistentAllOptions $anchor, ?PersistentSubscriptionSettings $settings, string $settingsClass, string $strategyClass): void
+    {
+        $options = new ($req::class . '\\Options');
+        $allOptions = new ($req::class . '\\AllOptions');
+
+        // anchor: explicit position (INCLUSIVE) | start | end (default)
+        $anchorPosition = $anchor?->position;
+        if ($anchorPosition !== null) {
+            $position = new ($req::class . '\\Position');
+            $position->setCommitPosition($anchorPosition->commitPosition);
+            $position->setPreparePosition($anchorPosition->preparePosition);
+            $allOptions->setPosition($position);
+        } elseif ($anchor !== null && !$anchor->fromEnd) {
+            $allOptions->setStart(new PBEmpty());
+        } else {
+            $allOptions->setEnd(new PBEmpty());
+        }
+
+        // the server-side filter axis (same shape as $all reads) — FilterOptions
+        // is a per-message nested type, and `no_filter` is explicit when unset
+        if ($anchor?->filter !== null) {
+            $allOptions->setFilter(self::allFilterOptions($anchor->filter, $req::class));
+        } else {
+            $allOptions->setNoFilter(new PBEmpty());
+        }
+
+        $options->setAll($allOptions);
+        $options->setGroupName($group);
+        if ($settings !== null) {
+            $options->setSettings(self::settings($settings, $settingsClass, $strategyClass));
+        }
+
+        $req->setOptions($options);
+    }
+
+    /**
+     * CreateReq.AllOptions.FilterOptions{filter oneof: stream_identifier=1 |
+     * event_type=2, window oneof: max=3 | count=4, checkpoint_interval_multiplier=5}
+     * — the same wire rules as the streams-read filter: the server REQUIRES a
+     * window, the multiplier governs checkpoint cadence.
+     */
+    private static function allFilterOptions(ReadFilter $filter, string $reqClass): object
+    {
+        $expression = new ($reqClass . '\\AllOptions\\FilterOptions\\Expression');
+        // the server filter INCLUDES matching events (wire-verified): the
+        // include direction maps 1:1 to the prefix list; the exclude direction
+        // is a negative-lookahead regex over the prefixes
+        if ($filter->include) {
+            foreach ($filter->strings as $prefix) {
+                $expression->getPrefix()[] = $prefix;
+            }
+        } else {
+            $alternatives = \implode('|', \array_map(static fn (string $prefix): string => \preg_quote($prefix, '/'), $filter->strings));
+            $expression->setRegex('^(?!(?:' . $alternatives . '))');
+        }
+
+        $filterOptions = new ($reqClass . '\\AllOptions\\FilterOptions');
+        match ($filter->kind) {
+            ReadFilterKind::StreamName => $filterOptions->setStreamIdentifier($expression),
+            ReadFilterKind::EventTypePrefix => $filterOptions->setEventType($expression),
+        };
+        $filterOptions->setCount(new PBEmpty()); // window: unbounded search (server-required)
+        $filterOptions->setCheckpointIntervalMultiplier(1); // checkpoint cadence on filtered groups
+
+        return $filterOptions;
     }
 }

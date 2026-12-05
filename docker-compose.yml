@@ -14,6 +14,10 @@ services:
       # 0.0.0.0 bind would let any LAN peer append/tombstone every stream
       # (security-review-noted)
       - "127.0.0.1:2113:2113"
+    networks:
+      default:
+        aliases:
+          - discovery-test
 
   # second server for the TLS + AUTH acceptance tests: PRODUCTION single-node
   # mode — TLS with OUR test PKI (tests/tls/, SAN covers the node.kurrent.dev
@@ -36,6 +40,10 @@ services:
       default:
         aliases:
           - node.kurrent.dev
+          # multi-record bootstrap test: resolving `discovery-test` returns
+          # BOTH nodes' IPs — the second is TLS-only, so gossip probing it
+          # fails and discovery must fall through to the healthy one
+          - discovery-test
 
   php:
     build:
