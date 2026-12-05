@@ -19,7 +19,9 @@ interface PersistentSubscribableToAll extends PersistentSubscribable
      * Create an `$all` subscription group. Fails if the group already exists
      * (server answers ALREADY_EXISTS).
      *
-     * @param PersistentAllOptions|null $anchor null = fromEnd (new events only)
+     * @param PersistentAllOptions|null $anchor null = fromEnd (new events
+     *        only); a filter attaches here — CREATE-only (the update wire
+     *        form has no filter field)
      * @param PersistentSubscriptionSettings|null $settings null = the
      *        official-client defaults (see PersistentSubscriptionSettings)
      */
@@ -27,7 +29,9 @@ interface PersistentSubscribableToAll extends PersistentSubscribable
 
     /**
      * Update an `$all` group's anchor and settings (in-flight deliveries are
-     * not affected). Fails if the group does not exist.
+     * not affected). The ANCHOR's filter must be null — the update wire form
+     * has no filter field (a filter is fixed at create; changing it = delete
+     * + re-create). Fails if the group does not exist.
      */
     public function updatePersistentSubscriptionToAll(string $group, ?PersistentAllOptions $anchor, PersistentSubscriptionSettings $settings, ?CallOptions $options = null): void;
 

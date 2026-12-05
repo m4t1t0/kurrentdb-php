@@ -36,16 +36,26 @@ final readonly class PersistentAllOptions
     }
 
     /**
-     * Anchor at an explicit commit/prepare position (INCLUSIVE).
+     * Anchor at an explicit commit/prepare position (INCLUSIVE). Negative
+     * positions reject loudly — uint64 on the wire (a -1 would serialize as
+     * 2^64-1, the server's "no position" spelling).
      *
      * @param Position $position `$all` position to (re)start from
      */
     public static function fromPosition(Position $position): self
     {
+        ($position->commitPosition >= 0 && $position->preparePosition >= 0) || throw new \InvalidArgumentException(
+            '$all positions must be non-negative uint64s (negative positions are a caller bug — use fromEnd)',
+        );
+
         return new self($position, false, null);
     }
 
-    /** Attach a server-side filter to the group (same axis as `$all` reads). */
+    /**
+     * Attach a server-side filter to the group (same axis as `$all` reads).
+     * CREATE-ONLY: the update wire form has no filter field — the update
+     * call rejects a filter-bearing anchor loudly.
+     */
     public function withFilter(ReadFilter $filter): self
     {
         return new self($this->position, $this->fromEnd, $filter);

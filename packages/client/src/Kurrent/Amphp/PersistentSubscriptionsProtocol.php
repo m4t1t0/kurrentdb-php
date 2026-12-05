@@ -121,7 +121,13 @@ final class PersistentSubscriptionsProtocol
         // the proto string is unbounded; the cap is OURS (same 256-byte
         // discipline as the trailer-path grpc-message cap — server bytes in
         // this direction are caller-supplied, so it is anti-abuse hygiene)
-        $nack->setReason(\substr($reason, 0, 256));
+        // 256-byte cap that does not split a UTF-8 sequence (an invalid
+        // trailing byte makes .NET's protobuf parser reject the WHOLE frame)
+        $capped = \substr($reason, 0, 256);
+        while ($capped !== '' && !\mb_check_encoding($capped, 'UTF-8')) {
+            $capped = \substr($capped, 0, -1);
+        }
+        $nack->setReason($capped);
 
         $req = new ReadReq();
         $req->setNack($nack);
@@ -307,9 +313,19 @@ final class PersistentSubscriptionsProtocol
         return $req->serializeToString();
     }
 
-    /** UpdateReq for an $all group: options{all=5, group_name=2, settings=3} — settings REQUIRED. */
+    /**
+     * UpdateReq for an $all group: options{all=5, group_name=2, settings=3} —
+     * settings REQUIRED. A filter-bearing anchor THROWS: the proto's
+     * UpdateReq.AllOptions has no filter oneof — an $all group's filter is
+     * fixed at create (changing it = delete + re-create), and a silent drop
+     * would leave the caller believing a data boundary moved.
+     */
     public static function updateAllReq(string $group, ?PersistentAllOptions $anchor, PersistentSubscriptionSettings $settings): string
     {
+        $anchor?->filter !== null && throw new KurrentException(
+            'an $all group\'s filter is fixed at create — the update wire form has no filter field (change it via delete + re-create)',
+        );
+
         $req = new UpdateReq();
         self::managementAllOptions($req, $group, $anchor, $settings, UpdateReq\Settings::class, UpdateReq\ConsumerStrategy::class);
 
@@ -458,7 +474,9 @@ final class PersistentSubscriptionsProtocol
             throw new KurrentException('malformed persistent GetInfoResp frame', 0, $error);
         }
 
-        return self::parseSubscriptionInfo($resp->getSubscriptionInfo());
+        $row = $resp->getSubscriptionInfo() ?? throw new KurrentException('persistent GetInfoResp carries no SubscriptionInfo');
+
+        return self::parseSubscriptionInfo($row);
     }
 
     /**
@@ -470,8 +488,8 @@ final class PersistentSubscriptionsProtocol
         $connections = [];
         foreach ($info->getConnections() as $connection) {
             $connections[] = [
-                'from' => (string) $connection->getFrom(),
-                'username' => (string) $connection->getUsername(),
+                'from' => self::capped($connection->getFrom()),
+                'username' => self::capped($connection->getUsername()),
                 'averageItemsPerSecond' => $connection->getAverageItemsPerSecond(),
                 'totalItems' => $connection->getTotalItems(),
                 'availableSlots' => $connection->getAvailableSlots(),
@@ -481,22 +499,32 @@ final class PersistentSubscriptionsProtocol
         $source = $info->getEventSource();
 
         return new PersistentSubscriptionInfo(
-            eventSource: $source === '' ? null : $source,
-            groupName: $info->getGroupName(),
-            status: $info->getStatus(),
-            lastCheckpointedEventPosition: $info->getLastCheckpointedEventPosition() === '' ? null : $info->getLastCheckpointedEventPosition(),
-            lastKnownEventPosition: $info->getLastKnownEventPosition() === '' ? null : $info->getLastKnownEventPosition(),
+            eventSource: self::capped($source) ?: null,
+            groupName: self::capped($info->getGroupName()),
+            status: self::capped($info->getStatus()),
+            lastCheckpointedEventPosition: self::capped($info->getLastCheckpointedEventPosition()) ?: null,
+            lastKnownEventPosition: self::capped($info->getLastKnownEventPosition()) ?: null,
             resolveLinks: $info->getResolveLinkTos(),
-            startFrom: $info->getStartFrom() === '' ? null : $info->getStartFrom(),
+            startFrom: self::capped($info->getStartFrom()) ?: null,
             messageTimeoutMs: $info->getMessageTimeoutMilliseconds(),
             maxRetryCount: $info->getMaxRetryCount(),
-            namedConsumerStrategy: $info->getNamedConsumerStrategy() === '' ? null : $info->getNamedConsumerStrategy(),
+            namedConsumerStrategy: self::capped($info->getNamedConsumerStrategy()) ?: null,
             parkedMessageCount: $info->getParkedMessageCount(),
             totalInFlightMessages: $info->getTotalInFlightMessages(),
             averagePerSecond: $info->getAveragePerSecond(),
             totalItems: $info->getTotalItems(),
             connections: $connections,
         );
+    }
+
+    /**
+     * Server-controlled strings reaching userland (log-injection surface in
+     * multi-tenant clusters — another tenant's group name could forge log
+     * lines): same 256-byte discipline as the trailer path.
+     */
+    private static function capped(string $value): string
+    {
+        return \substr($value, 0, 256);
     }
 
     /**

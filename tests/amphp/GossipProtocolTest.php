@@ -85,6 +85,19 @@ final class GossipProtocolTest extends TestCase
         self::assertSame('live-follower:2113', GossipProtocol::choose($members, 'leader'));
     }
 
+    public function testHostileRowsAreSkippedNotFatal(): void
+    {
+        // one malformed member address must NOT abort discovery when valid
+        // rows exist (a hostile/stale member cannot brick the client)
+        $members = $this->members(
+            [self::LEADER, true, 'node/1'],           // path smuggle
+            [self::FOLLOWER, true, 'evil@internal'],  // userinfo smuggle
+            [self::LEADER, true, 'good-node'],        // the one valid row
+        );
+
+        self::assertSame('good-node:2113', GossipProtocol::choose($members, 'leader'));
+    }
+
     public function testNoQualifyingMemberYieldsNull(): void
     {
         self::assertNull(GossipProtocol::choose($this->members([self::LEADER, false, 'dead']), 'leader'));

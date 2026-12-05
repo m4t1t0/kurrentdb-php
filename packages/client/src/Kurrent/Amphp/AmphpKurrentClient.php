@@ -531,10 +531,16 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $response = $this->grpc(PersistentSubscriptionsProtocol::path('GetInfo'), [
                 Protobuf::grpcFrame(PersistentSubscriptionsProtocol::getInfoReq($stream, $group)),
             ], $options);
-            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
-                $info = PersistentSubscriptionsProtocol::parseGetInfoResponse($frame);
+            try {
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                    $info = PersistentSubscriptionsProtocol::parseGetInfoResponse($frame);
+                }
+                $this->assertCompleted($response, \sprintf('persistent subscription info "%s/%s"', $stream, $group));
+            } finally {
+                // close on EVERY path — an error leak wedges the shared pool's
+                // stream budget (review-noted)
+                $response->getBody()->close();
             }
-            $this->assertCompleted($response, \sprintf('persistent subscription info "%s/%s"', $stream, $group));
         });
 
         return $info ?? throw new KurrentException('persistent subscription info returned no data');
@@ -547,10 +553,14 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $response = $this->grpc(PersistentSubscriptionsProtocol::path('GetInfo'), [
                 Protobuf::grpcFrame(PersistentSubscriptionsProtocol::getInfoAllReq($group)),
             ], $options);
-            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
-                $info = PersistentSubscriptionsProtocol::parseGetInfoResponse($frame);
+            try {
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                    $info = PersistentSubscriptionsProtocol::parseGetInfoResponse($frame);
+                }
+                $this->assertCompleted($response, \sprintf('persistent subscription info "$all/%s"', $group));
+            } finally {
+                $response->getBody()->close();
             }
-            $this->assertCompleted($response, \sprintf('persistent subscription info "$all/%s"', $group));
         });
 
         return $info ?? throw new KurrentException('persistent subscription info returned no data');
@@ -563,10 +573,14 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $response = $this->grpc(PersistentSubscriptionsProtocol::path('List'), [
                 Protobuf::grpcFrame(PersistentSubscriptionsProtocol::listReq()),
             ], $options);
-            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
-                $rows = PersistentSubscriptionsProtocol::parseListResponse($frame);
+            try {
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                    $rows = PersistentSubscriptionsProtocol::parseListResponse($frame);
+                }
+                $this->assertCompleted($response, 'list persistent subscriptions');
+            } finally {
+                $response->getBody()->close();
             }
-            $this->assertCompleted($response, 'list persistent subscriptions');
         });
 
         return $rows ?? [];
@@ -579,10 +593,14 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $response = $this->grpc(PersistentSubscriptionsProtocol::path('List'), [
                 Protobuf::grpcFrame(PersistentSubscriptionsProtocol::listForStreamReq($stream)),
             ], $options);
-            foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
-                $rows = PersistentSubscriptionsProtocol::parseListResponse($frame);
+            try {
+                foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
+                    $rows = PersistentSubscriptionsProtocol::parseListResponse($frame);
+                }
+                $this->assertCompleted($response, \sprintf('list persistent subscriptions "%s"', $stream));
+            } finally {
+                $response->getBody()->close();
             }
-            $this->assertCompleted($response, \sprintf('list persistent subscriptions "%s"', $stream));
         });
 
         return $rows ?? [];

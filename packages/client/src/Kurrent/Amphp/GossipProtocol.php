@@ -119,16 +119,21 @@ final class GossipProtocol
             // request URLs AND carries the connection credential — validate it
             // like the redirect host: a bare host or bracketed IPv6 literal,
             // never userinfo/path/scheme smuggle (no '@', '/', ':', controls)
+            // — an INVALID row is SKIPPED, never fatal: one malformed member
+            // must not brick discovery when valid rows exist (hostile-row DoS)
             $host = $candidate['address'];
-            $host === \trim($host, " \t\r\n\0\x0b") || throw new KurrentException('gossip member address contains whitespace');
-            \strpbrk($host, '@/\\') === false || throw new KurrentException(\sprintf('gossip member address is not a bare host (a %d-byte string)', \strlen($host)));
+            if ($host !== \trim($host, " \t\r\n\0\x0b") || \strpbrk($host, '@/\\') !== false) {
+                continue; // whitespace or smuggled userinfo/path — skip the row
+            }
             if (\str_contains($host, ':')) { // IPv6 literal — bracket it for URL use
-                (\str_starts_with($host, '[') && \str_ends_with($host, ']')) || throw new KurrentException('unbracketed IPv6 gossip member address');
+                if (!\str_starts_with($host, '[') || !\str_ends_with($host, ']')) {
+                    continue;
+                }
                 $host = \trim($host, '[]');
-                \filter_var($host, \FILTER_VALIDATE_IP) || throw new KurrentException('malformed IPv6 gossip member address');
-                $authorities[] = '[' . $host . ']:' . $candidate['port'];
-            } else {
-                \filter_var($host, \FILTER_VALIDATE_DOMAIN, \FILTER_FLAG_HOSTNAME) || \filter_var($host, \FILTER_VALIDATE_IP) || throw new KurrentException(\sprintf('gossip member address is not a valid hostname (a %d-byte string)', \strlen($host)));
+                if (\filter_var($host, \FILTER_VALIDATE_IP) !== false) {
+                    $authorities[] = '[' . $host . ']:' . $candidate['port'];
+                }
+            } elseif (\filter_var($host, \FILTER_VALIDATE_DOMAIN, \FILTER_FLAG_HOSTNAME) !== false || \filter_var($host, \FILTER_VALIDATE_IP) !== false) {
                 $authorities[] = $host . ':' . $candidate['port'];
             }
         }

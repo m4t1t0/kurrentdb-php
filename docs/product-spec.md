@@ -121,8 +121,10 @@ and `<gh-handle>/kurrentdb-client`, built around the
   `$all`-based persistent groups shipped too (`PersistentSubscribableToAll`:
   anchor position/start/end + the server-side filter axis, replay, and
   maintenance — `PersistentSubscriptionsMaintenance`: ReplayParked/GetInfo/
-  List across both axes), and DNS-expanded discovery (a seed hostname
-  resolving to N nodes bootstraps all of them). Deferred to a later
+  List across both axes), and DNS seeds pass through
+  verbatim (amphp's connector resolves them natively — multi-record names
+  included; seeds are never replaced by resolved IPs: TLS peer names match
+  the hostname). Deferred to a later
   capability: automatic re-resolution on leader changes (the typed
   NotLeaderException redirect stays the caller's tool).
 - **v1.0 (definition of done)**: core API parity with the Python
