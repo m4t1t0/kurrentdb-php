@@ -139,7 +139,7 @@ final class RichStatusDecoder
      * authority), length-capped. Pure predicate: false = fall through to the
      * generic mapping, never export the host.
      */
-    private static function safeRedirectHost(string $host): bool
+    public static function safeRedirectHost(string $host): bool
     {
         if ($host === '' || \strlen($host) > 253) {
             return false;
