@@ -6,7 +6,8 @@ namespace KurrentDbTests\Amphp;
 
 use Amp\Http\Client\Response;
 use Amp\Http\Client\Trailers;
-use Kurrent\Amphp\AmphpKurrentClient;
+use Kurrent\Amphp\ConnectionDetails;
+use Kurrent\Amphp\GrpcTransport;
 use Kurrent\Exception\NotLeaderException;
 use PHPUnit\Framework\TestCase;
 
@@ -45,10 +46,9 @@ final class LegacyRedirectTest extends TestCase
 
     public function testLegacyLeaderEndpointTrailersProduceNotLeaderException(): void
     {
-        $method = new \ReflectionMethod(AmphpKurrentClient::class, 'assertCompleted');
-        $method->setAccessible(true);
+        $method = new \ReflectionMethod(GrpcTransport::class, 'assertCompleted');
 
-        $client = new AmphpKurrentClient('kurrentdb://kurrentdb:2113?Tls=false');
+        $transport = new GrpcTransport(ConnectionDetails::parse('kurrentdb://kurrentdb:2113?Tls=false'));
         $response = $this->fakeResponse([
             'grpc-status' => '5', // NOT_FOUND — the status that carries redirects
             'leader-endpoint-host' => 'leader-node',
@@ -56,7 +56,7 @@ final class LegacyRedirectTest extends TestCase
         ]);
 
         try {
-            $method->invoke($client, $response, 'probe');
+            $method->invoke($transport, $response, 'probe');
             self::fail('legacy leader-endpoint trailers must surface the typed NotLeaderException');
         } catch (NotLeaderException $exception) {
             self::assertSame('leader-node', $exception->leaderHost);
@@ -67,10 +67,9 @@ final class LegacyRedirectTest extends TestCase
 
     public function testMalformedRedirectTrailersFallThroughToTheTypedFailure(): void
     {
-        $method = new \ReflectionMethod(AmphpKurrentClient::class, 'assertCompleted');
-        $method->setAccessible(true);
+        $method = new \ReflectionMethod(GrpcTransport::class, 'assertCompleted');
 
-        $client = new AmphpKurrentClient('kurrentdb://kurrentdb:2113?Tls=false');
+        $transport = new GrpcTransport(ConnectionDetails::parse('kurrentdb://kurrentdb:2113?Tls=false'));
 
         // a hostile port: the redirect is REFUSED (safeRedirectHost gate) and
         // the failure falls through to the generic status mapping
@@ -81,7 +80,7 @@ final class LegacyRedirectTest extends TestCase
         ]);
 
         try {
-            $method->invoke($client, $response, 'probe');
+            $method->invoke($transport, $response, 'probe');
             self::fail('a malformed redirect must refuse the leader endpoint');
         } catch (NotLeaderException $exception) {
             self::fail('the refused redirect must fall through, not raise NotLeaderException');
