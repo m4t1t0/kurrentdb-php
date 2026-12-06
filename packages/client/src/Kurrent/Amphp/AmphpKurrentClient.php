@@ -33,6 +33,8 @@ use Kurrent\PersistentSubscribableToAll;
 use Kurrent\PersistentSubscriptionInfo;
 use Kurrent\PersistentSubscriptionsMaintenance;
 use Kurrent\PersistentSubscription;
+use Kurrent\SubscriptionEndState;
+use Kurrent\SubscriptionLifecycle;
 use Kurrent\PersistentSubscriptionSettings;
 use Kurrent\ReadFilter;
 use Kurrent\ReadFilterKind;
@@ -665,17 +667,28 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         default => throw new KurrentException('unexpected persistent ReadResp content type'),
                     };
                 }
-                $this->assertCompleted($response, $readContext);
+                // any typed failure from the status mapping marks Failed
+                // (first-wins); a SUCCESSFUL assert means the server ended it
+                try {
+                    $this->assertCompleted($response, $readContext);
+                } catch (\Kurrent\Exception\KurrentException $error) {
+                    $subscription->markEnded(SubscriptionEndState::Failed);
+                    throw $error;
+                }
+                $subscription->markEnded(SubscriptionEndState::ServerEnded);
                 throw new KurrentException('persistent subscription ended unexpectedly (the server closed the read stream)');
             } catch (\Amp\CancelledException $error) {
                 // stop() is the ONLY sanctioned terminator; a cancellation
                 // from any other source is a transport failure, not a clean end
                 if (!$cancellation->isCancelled()) {
+                    $subscription->markEnded(SubscriptionEndState::Failed);
                     throw new ServiceUnavailableException('persistent subscription read was cancelled unexpectedly', previous: $error);
                 }
             } catch (TimeoutException $error) {
+                $subscription->markEnded(SubscriptionEndState::Failed);
                 throw new DeadlineExceededException($error->getMessage(), previous: $error);
             } catch (\Amp\Http\Client\HttpException $error) {
+                $subscription->markEnded(SubscriptionEndState::Failed);
                 throw new ServiceUnavailableException($error->getMessage(), previous: $error);
             } finally {
                 if ($response !== null) {
@@ -851,21 +864,36 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         }
                     }
 
-                    $this->assertCompleted($response, 'read subscription');
+                    // any typed failure from the status mapping marks Failed
+                    // (first-wins); a SUCCESSFUL assert (grpc-status 0) means
+                    // the server ended the exchange itself
+                    try {
+                        $this->assertCompleted($response, 'read subscription');
+                    } catch (\Kurrent\Exception\KurrentException $error) {
+                        $subscription->markEnded(SubscriptionEndState::Failed);
+                        throw $error;
+                    }
                     // Reaching this line means the server ENDED the stream itself
                     // (grpc-status 0 + body EOF) — the contract says the iterator
                     // never ends on its own, so this is a failure, not a finish
+                    $subscription->markEnded(SubscriptionEndState::ServerEnded);
                     throw new KurrentException('subscription ended unexpectedly (the server closed the read stream)');
                 } catch (\Amp\CancelledException $error) {
                     // stop() is the ONLY sanctioned terminator; a cancellation
                     // from any other source is a transport failure, not a clean end
                     if (!$cancellation->isCancelled()) {
+                        $subscription->markEnded(SubscriptionEndState::Failed);
                         throw new ServiceUnavailableException('subscription read was cancelled unexpectedly', previous: $error);
                     }
                     return;
                 } catch (TimeoutException $error) {
+                    // the liveness deadline (inactivityTimeoutSec) trips
+                    // amphp's own per-stream watcher — the typed deadline
+                    // failure is the knob's contract
+                    $subscription->markEnded(SubscriptionEndState::Failed);
                     throw new DeadlineExceededException($error->getMessage(), previous: $error);
                 } catch (\Amp\Http\Client\HttpException $error) {
+                    $subscription->markEnded(SubscriptionEndState::Failed);
                     throw new ServiceUnavailableException($error->getMessage(), previous: $error);
                 } finally {
                     if ($response !== null) {
@@ -939,8 +967,13 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         if ($streaming) {
             // a live subscription holds the connection indefinitely: the
             // transport timeouts must not kill it (stop() is the terminator)
+            // — EXCEPT the liveness knob: inactivityTimeoutSec is the
+            // caller's dead-peer deadline (no inbound DATA for that long =>
+            // typed failure; amphp's per-stream watcher fires on stream
+            // silence — the pre-SETTINGS handshake phase is NOT covered:
+            // a peer that dies before SETTINGS still hangs, amphp limit)
             $request->setTransferTimeout(0);
-            $request->setInactivityTimeout(0);
+            $request->setInactivityTimeout($options?->inactivityTimeoutSec ?? 0);
         } else {
             $request->setTransferTimeout(\max(1, (int) \ceil($timeoutMs / 1000))); // ceil keeps sub-second deadlines alive
             $request->setInactivityTimeout(20);

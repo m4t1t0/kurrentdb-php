@@ -8,6 +8,8 @@ use Amp\DeferredCancellation;
 use Kurrent\NackAction;
 use Kurrent\PersistentSubscription;
 use Kurrent\ResolvedEvent;
+use Kurrent\SubscriptionEndState;
+use Kurrent\SubscriptionLifecycle;
 
 /**
  * The amphp persistent-subscription handle: drives the bidirectional Read
@@ -20,9 +22,11 @@ use Kurrent\ResolvedEvent;
  * transport too (destructor cancels). Single-use: a second `getIterator()`
  * throws rather than silently re-subscribing.
  */
-final class AmphpPersistentSubscription implements PersistentSubscription
+final class AmphpPersistentSubscription implements PersistentSubscription, SubscriptionLifecycle
 {
     private ?string $id = null;
+
+    private null|SubscriptionEndState $endState = null;
 
     /** @var \Closure(): \Generator<int, ResolvedEvent, void, null>|null */
     private ?\Closure $pump = null;
@@ -91,8 +95,20 @@ final class AmphpPersistentSubscription implements PersistentSubscription
         // EOF the request side FIRST: the body writer wakes and half-closes
         // the exchange cleanly — cancelling the token first would abort the
         // write mid-stream and poison the pooled connection
+        $this->endState ??= SubscriptionEndState::ClientStopped;
         $this->outbound->close();
         $this->cancellation->cancel();
+    }
+
+    public function endState(): null|SubscriptionEndState
+    {
+        return $this->endState;
+    }
+
+    /** @internal called by the pump when the exchange ends outside a stop() */
+    public function markEnded(SubscriptionEndState $state): void
+    {
+        $this->endState ??= $state;
     }
 
     public function __destruct()

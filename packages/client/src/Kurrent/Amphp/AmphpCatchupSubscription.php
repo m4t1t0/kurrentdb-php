@@ -7,6 +7,8 @@ namespace Kurrent\Amphp;
 use Amp\DeferredCancellation;
 use Kurrent\CatchupSubscription;
 use Kurrent\ResolvedEvent;
+use Kurrent\SubscriptionEndState;
+use Kurrent\SubscriptionLifecycle;
 
 /**
  * The amphp catch-up subscription handle: drives a long-lived server-streamed
@@ -20,9 +22,11 @@ use Kurrent\ResolvedEvent;
  * destructor cancels the token. The handle is single-use: a second
  * `getIterator()` throws rather than silently re-subscribing.
  */
-final class AmphpCatchupSubscription implements CatchupSubscription
+final class AmphpCatchupSubscription implements CatchupSubscription, SubscriptionLifecycle
 {
     private ?string $id = null;
+
+    private null|SubscriptionEndState $endState = null;
 
     /** @var \Closure(): \Generator<int, ResolvedEvent, void, null>|null */
     private ?\Closure $pump = null;
@@ -73,7 +77,19 @@ final class AmphpCatchupSubscription implements CatchupSubscription
 
     public function stop(): void
     {
+        $this->endState ??= SubscriptionEndState::ClientStopped;
         $this->cancellation->cancel();
+    }
+
+    public function endState(): null|SubscriptionEndState
+    {
+        return $this->endState;
+    }
+
+    /** @internal called by the pump when the exchange ends outside a stop() */
+    public function markEnded(SubscriptionEndState $state): void
+    {
+        $this->endState ??= $state;
     }
 
     public function __destruct()

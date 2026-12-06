@@ -60,6 +60,21 @@ _Avoid_: "marker event" (it is not an event)
 A sentinel carrying the subscription's resume position (`commit_position`/`prepare_position`) on filtered `$all` subscriptions. Sentinels stay transport-internal (never yielded); a fell-behind re-anchors the read at the last checkpoint and replays the skipped range.
 _Avoid_: "latest position" without the inclusive/exclusive qualifier (anchors are INCLUSIVE)
 
+**End state**:
+Why a subscription iterator ended — `SubscriptionLifecycle.endState()`
+(ClientStopped / ServerEnded / Failed, null while running, first-wins).
+The post-mortem after a clean stop or a caught failure.
+_Avoid_: inferring the reason from exception types alone
+
+**Liveness deadline**:
+`CallOptions::inactivityTimeoutSec` — the max seconds without inbound DATA
+on a live subscription before the exchange fails typed. Covers the
+post-handshake exchange (amphp limit: the pre-SETTINGS handshake is not
+watchable); quiet streams WILL trip it (server PINGs don't reset the
+watcher).
+_Avoid_: calling it a timeout on the subscription (stop() is the only
+sanctioned end)
+
 **Fell-behind**:
 The sentinel the server sends when a subscription drops back into catchup mode (the client was too slow and events were dropped) — carries its own resume checkpoint (stream revision or `$all` position). The client resumes from it so no events are silently lost.
 _Avoid_: "server error" (it is a liveness signal, not a failure)

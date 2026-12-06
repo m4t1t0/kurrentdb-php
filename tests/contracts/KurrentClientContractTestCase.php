@@ -877,6 +877,73 @@ abstract class KurrentClientContractTestCase extends TestCase
         $client->deletePersistentSubscriptionToAll($group);
     }
 
+    public function testSubscriptionEndStatesAreObservable(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\CatchupSubscribable) {
+            self::markTestSkipped('this implementation does not implement the catch-up-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $client->append($stream, [\Kurrent\EventData::json('e1', [])], ExpectedStreamState::NoStream);
+
+        $sub = $client->subscribeToStream($stream);
+        if (!$sub instanceof \Kurrent\SubscriptionLifecycle) {
+            self::markTestSkipped('this implementation\'s handles do not expose the lifecycle capability yet');
+        }
+
+        self::assertNull($sub->endState(), 'no end state while the iterator has not finished');
+
+        foreach ($sub as $resolved) {
+            \assert($resolved instanceof \Kurrent\ResolvedEvent);
+            if ($resolved->streamName !== $stream) {
+                continue;
+            }
+            $sub->stop();
+        }
+
+        self::assertSame(\Kurrent\SubscriptionEndState::ClientStopped, $sub->endState(), 'stop() is the client-stopped end');
+    }
+
+    public function testPersistentSubscriptionServerEndSurfacesAsFailure(): void
+    {
+        $client = $this->createClient();
+        if (!$client instanceof \Kurrent\PersistentSubscribable) {
+            self::markTestSkipped('this implementation does not implement the persistent-subscription capability yet');
+        }
+
+        $stream = $this->newStreamName();
+        $group = 'group-' . \bin2hex(\random_bytes(4));
+        $client->append($stream, [\Kurrent\EventData::json('s1', [])], ExpectedStreamState::NoStream);
+        $client->createPersistentSubscription($stream, $group, new \Kurrent\PersistentSubscriptionSettings(startFrom: 0));
+
+        $sub = $client->subscribeToPersistent($stream, $group);
+        if (!$sub instanceof \Kurrent\SubscriptionLifecycle) {
+            self::markTestSkipped('this implementation\'s handles do not expose the lifecycle capability yet');
+        }
+
+        // deleting the subscribed group makes the SERVER end the exchange —
+        // the iterator must fail with a typed exception and mark Failed
+        $appender = \Amp\async(function () use ($client, $stream, $group): void {
+            \Amp\delay(0.4);
+            $client->deletePersistentSubscription($stream, $group);
+        });
+
+        $failed = null;
+        try {
+            foreach ($sub as $resolved) {
+                \assert($resolved instanceof \Kurrent\ResolvedEvent);
+                $sub->ack($resolved);
+            }
+        } catch (\Kurrent\Exception\KurrentException $exception) {
+            $failed = $exception;
+        }
+        $appender->await();
+
+        self::assertNotNull($failed, 'the server ending the exchange is a failure, not a clean end');
+        self::assertSame(\Kurrent\SubscriptionEndState::Failed, $sub->endState(), 'the post-mortem marks the failure');
+    }
+
     private static function readBack(\Kurrent\KurrentClientInterface $client, string $stream): string
     {
         $events = $client->readAll($stream);

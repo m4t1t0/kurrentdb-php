@@ -126,7 +126,12 @@ and `<gh-handle>/kurrentdb-client`, built around the
   included; seeds are never replaced by resolved IPs: TLS peer names match
   the hostname). Deferred to a later
   capability: automatic re-resolution on leader changes (the typed
-  NotLeaderException redirect stays the caller's tool).
+  NotLeaderException redirect stays the caller's tool). Hardening shipped:
+  `CallOptions::inactivityTimeoutSec` (live-subscription liveness —
+  dead-peer detection for the post-handshake exchange, documented boundary:
+  the pre-SETTINGS handshake is not watchable) and
+  `SubscriptionLifecycle.endState()` (post-mortem: why an iterator ended —
+  ClientStopped / ServerEnded / Failed).
 - **v1.0 (definition of done)**: core API parity with the Python
   `kurrentdbclient` — append with expected state, single-stream + `$all`
   reads, both subscription types, typed exceptions, blocking facade — plus
