@@ -21,6 +21,27 @@ is not a server mode**. So the header ships now (unit-tested seam + tap-
 verified on the wire), and the enforced acceptance test rides with the TLS
 work package.
 
+## Options considered
+
+1. **Keep credentials parsed-for-presence only** (the v0.1 status quo) —
+   REJECTED: the `kurrentdb://user:pass@…` form was a placebo that
+   authenticated as anonymous while the caller believed credentials were
+   configured (the Security Auditor's finding).
+2. **Store the credential as a plain private property** with
+   `__debugInfo`/`__serialize` guards — TRIED AND FAILED: `print_r`,
+   `var_export` and `(array)` casts bypass those hooks and render private
+   properties fully, leaking the trivially-reversible base64 (caught by
+   the adversarial round; the redaction test had grepped only the
+   plaintext and masked it).
+3. **Store the credential ONLY as a variable captured by a private
+   `\Closure`** (the closure that builds the header value) — CHOSEN: the
+   one storage shape object renderings cannot expose (closures render
+   opaque; `var_dump` redacted via `__debugInfo`; `json_encode` skips
+   private props; `serialize`/unserialize rejected outright).
+4. **Hold auth until the TLS work** — REJECTED: auth over plaintext is
+   what the dev-mode harness needs, and the header is wire-verifiable
+   regardless of the transport.
+
 ## Decisions
 
 1. **Basic header on every gRPC call.** `authorization: Basic

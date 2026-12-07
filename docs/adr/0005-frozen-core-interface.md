@@ -1,5 +1,20 @@
 # Frozen contracts interface: full core surface, both read idioms, CallOptions
 
+## Options considered
+
+1. **Freeze the v0.1 shipping subset only** (append + single-stream read) —
+   REJECTED: every later addition (the `$all` read idioms,
+   delete/tombstone, version/position probes) would BC-break alternate
+   implementations — the exact churn the split exists to prevent.
+2. **Do not freeze; keep evolving the interface** — REJECTED: the
+   stability promise to the FrankenPHP implementation and userland mocks
+   IS the point of the contracts package; an unfrozen contract is just
+   code.
+3. **Freeze the FULL KurrentDB-native core surface decided 2026-11-07**
+   (both read idioms, delete/tombstone, probes, CallOptions on every
+   method; everything else rides post-freeze capability interfaces) —
+   CHOSEN.
+
 The contracts package (`m4t1t0/kurrentdb-contracts`) freezes with the full
 KurrentDB-native core surface — not just the v0.1 shipping subset — so that
 alternate implementations never face a BC break from later additions:

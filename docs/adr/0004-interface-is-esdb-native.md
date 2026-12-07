@@ -8,9 +8,22 @@ session) showed they fundamentally disagree on payload shape and locking, so a
 neutral abstraction would serve none of them well, while prooph maps to
 KurrentDB at near-identity.
 
-Considered options: a framework-neutral event-sourcing contract (rejected:
-incompatible framwords); shipping framework adapters inside the contracts
-package (rejected: keeps the contracts tiny and implementation-free).
+## Options considered
+
+1. **A framework-neutral event-sourcing contract** (Ecotone-shaped or a
+   lowest-common-denominator abstraction) — REJECTED: the research into
+   EventSauce, Ecotone, Broadway and prooph (2026-11-07 session) showed
+   they fundamentally disagree on payload shape and locking, so a neutral
+   abstraction would serve none of them well.
+2. **KurrentDB-native vocabulary PLUS framework adapters shipped inside
+   the contracts package** — REJECTED: keeps the contracts tiny and
+   implementation-free; adapters are separate thin layers.
+3. **KurrentDB-native transport semantics, adapters as separate thin
+   layers over it** — CHOSEN: prooph maps to KurrentDB at near-identity,
+   and the other frameworks adapt to the native vocabulary rather than
+   the reverse.
+
+## Decision
 
 Consequences:
 - Revisions are plain 64-bit ints; `$all` positions are a `Position` value

@@ -14,6 +14,29 @@ questions ADR-0007 did not answer: how to extend a TAGGED capability
 interface without breaking implementers, and how far client-side
 DNS resolution should go.
 
+## Options considered
+
+1. **Add the `$all` methods to the tagged `PersistentSubscribable`**
+   (v1.2.0 minor) — REJECTED: a BC break for any alternate implementation
+   that carries only the stream-based capability — the same scenario the
+   freeze exists to prevent.
+2. **A separate capability interface that EXTENDS the tagged one**
+   (`PersistentSubscribableToAll extends PersistentSubscribable`) —
+   CHOSEN: an implementation carrying only the stream capability stays
+   valid; `$all` support is opt-in.
+3. **DNS seed expansion to resolved IPs** (probe each A record of a
+   hostname seed) — TRIED AND REMOVED: replacing the hostname with
+   resolved IPs breaks TLS peer-name verification (certificates are
+   issued for the NAME, not the client's resolved IP — wire-verified
+   SAN-mismatch failure); amphp's connector resolves hostnames natively,
+   so expansion added nothing.
+4. **Update accepts a filter-bearing anchor** — REJECTED twice over: the
+   proto's `UpdateReq.AllOptions` has NO filter oneof (the filter is
+   create-only), and silently dropping the filter would leave the caller
+   believing a data boundary moved — the update throws instead.
+5. **Sparse settings** — REJECTED again here (same proto3-zeros failure as
+   ADR-0007; see that ADR's option 1).
+
 ## Decisions
 
 1. **`$all` groups ride a NEW interface that extends the existing one.**

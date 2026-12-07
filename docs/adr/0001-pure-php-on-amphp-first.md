@@ -9,9 +9,20 @@ runtime — both favor owning the wire protocol: wrapping outsources exactly wha
 teaches HTTP/2, trailers, and streaming, and `ext-grpc` hides the same
 internals while adding a compile burden.
 
-Considered options: wrapping the Go client (rejected as first step: teaching
-value lost; kept as deferred speed variant behind `KurrentClientInterface`);
-`ext-grpc` (rejected: hides internals, painful builds).
+## Options considered
+
+1. **Wrap the official Go client** behind a FrankenPHP PHP extension —
+   REJECTED as the first step: wrapping outsources exactly what teaches
+   HTTP/2, trailers, and streaming. KEPT as the deferred speed variant
+   behind the same `KurrentClientInterface` (ADR-0001's Implementation B).
+2. **Use the PECL `ext-grpc` C extension** — REJECTED: hides the same
+   internals while adding a compile burden and tying every user to an
+   extension build.
+3. **Pure PHP on amphp (async HTTP/2 client + protoc-generated stubs)** —
+   CHOSEN: owns the wire protocol, runs on any PHP 8.4+ runtime with
+   `composer install`.
+
+## Decision
 
 Consequences: we implement the gRPC frame conventions (5-byte prefix,
 content-type, end-of-stream), `grpc-status`/`grpc-message` trailer handling,

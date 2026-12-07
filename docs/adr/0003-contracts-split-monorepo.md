@@ -8,9 +8,19 @@ FrankenPHP implementation and userland mocks needing to depend on a tiny,
 implementation-free artifact, and wanted the dependency boundary to exist
 before the interface freezes.
 
-Considered options: single package with later extraction (rejected — freeze
-now, churn later); two separate repos (rejected — splits the solo workflow and
-synchronicity of changes).
+## Options considered
+
+1. **Single package now, extract the contracts later** — REJECTED: the
+   extraction would move the interface into a new artifact after it had
+   dependents, i.e. freeze first, churn later — exactly the break the
+   contracts package exists to prevent.
+2. **Two separate repos from day one** — REJECTED: splits the solo
+   workflow and desynchronizes changes that must land in both packages at
+   once.
+3. **One monorepo, two Composer packages via subtree-split tags** —
+   CHOSEN.
+
+## Decision
 
 Consequences: every interface-affecting change now carries per-package version
 tagging overhead, and the two packages must stay version-aligned (client

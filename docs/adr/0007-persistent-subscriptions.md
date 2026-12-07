@@ -5,6 +5,27 @@
 Accepted 2026-12-04 (v0.3). Extends ADR-0004's post-freeze capability
 pattern with the second subscription capability.
 
+## Options considered
+
+1. **Sparse settings on the wire** (send only the caller's knobs, let the
+   server apply defaults) — REJECTED: unset int32 fields arrive as proto3
+   zeros and the server validates them — the create failed with
+   "ReadBatchSize may not be greater than or equal to BufferSize". The
+   official clients never send a sparse settings message.
+2. **The settings VO carries explicit official-client defaults, and the
+   wire builder sends the FULL set** — CHOSEN.
+3. **Subscription exchanges on the SHARED connection pool** — REJECTED:
+   the teardown RSTs a stream whose body writer may still be winding
+   down; Kestrel answers that violation with a connection-wide GOAWAY
+   that poisons every unary call on the pool (wire-verified).
+4. **A dedicated expendable connection per persistent subscription** —
+   CHOSEN.
+5. **amphp's default `RetryRequests(2)` interceptor** — REJECTED: gRPC
+   calls are non-idempotent (a retried append could double-apply) and
+   one-shot streamed request bodies break re-dispatch ("The content has
+   already been streamed") — `retry(0)` globally, recorded in
+   Consequences.
+
 ## Context
 
 Persistent subscriptions are server-managed: a group owns the checkpoint,
