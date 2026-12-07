@@ -5,9 +5,10 @@ amphp's async HTTP/2 client, using **no PHP extensions, nothing to compile,
 no custom binary**. Installable from any PHP 8.4/8.5 runtime with Composer.
 
 > 🚧 **Early development.** The frozen contracts package is tagged
-> [`contracts/v1.0.1`](https://github.com/m4t1t0/kurrentdb-php/releases); the amphp client
-> implements the full frozen core plus the v0.3 capabilities (both
-> subscription types, Basic auth, TLS, cluster discovery). See [Status](#status).
+> [`contracts/v1.3.0`](https://github.com/m4t1t0/kurrentdb-php/releases); the amphp client
+> is at [`v0.5.0`](https://github.com/m4t1t0/kurrentdb-php/releases) — the full frozen
+> core plus every capability shipped so far (both subscription types, Basic auth,
+> TLS, cluster discovery, liveness + end-state). See [Status](#status).
 
 ## Why
 
@@ -27,16 +28,33 @@ as the first step, not researching it.
 
 ## Status
 
-| Package | Version | Surface | Notes |
+| Package | Version (Packagist) | Surface | Notes |
 |---|---|---|---|
-| `m4t1t0/kurrentdb-contracts` | **1.0.0** (tagged) | frozen: `KurrentClientInterface`, value objects, `ExpectedStreamState`, typed exceptions | implementation-free; other transports may implement it |
-| `m4t1t0/kurrentdb-client` | **v0.3** (in-repo, CI-green) | the FULL frozen core — append, eager + lazy reads (`$all` incl.), delete, tombstone, version/position probes, server-side `$all` filters, `$>`-link pairing, rich-status typed exceptions — PLUS the v0.3 capabilities: catch-up subscriptions (`CatchupSubscribable`), persistent subscription groups with ack/nack (`PersistentSubscribable`), `authorization: Basic` from the URI, TLS (`Tls`/`TlsVerifyCert`/`TlsCaFile`), gossip cluster discovery with `nodePreference`, fell-behind resume | validated against a real KurrentDB via the docker-compose harness |
+| `m4t1t0/kurrentdb-contracts` | **v1.3.0** | frozen: `KurrentClientInterface`, value objects, `ExpectedStreamState`, typed exceptions — plus the post-freeze capability interfaces: catch-up (`CatchupSubscribable`), persistent groups (`PersistentSubscribable`, `PersistentSubscribableToAll`), maintenance (`PersistentSubscriptionsMaintenance`), lifecycle (`SubscriptionLifecycle`) | implementation-free; other transports may implement any subset |
+| `m4t1t0/kurrentdb-client` | **v0.5.0** | the FULL frozen core — append, eager + lazy reads (`$all` incl.), delete, tombstone, version/position probes, server-side `$all` filters, `$>`-link pairing, rich-status typed exceptions — PLUS every capability: catch-up subscriptions with fell-behind resume (`CatchupSubscribable`), persistent groups with explicit ack/nack, stream- and `$all`-based (`PersistentSubscribable`, `PersistentSubscribableToAll`), maintenance (`PersistentSubscriptionsMaintenance`), `authorization: Basic` from the URI, TLS (`Tls`/`TlsVerifyCert`/`TlsCaFile`), gossip cluster discovery with `nodePreference`, subscription liveness (`CallOptions::inactivityTimeoutSec`) + end-state (`SubscriptionLifecycle`) | validated against a real KurrentDB via the docker-compose harness |
 
 The interface is **frozen** (ADR-0005): later additions are separate
 capability interfaces (subscriptions, stream-metadata management) that any
 implementation can opt into — the core never churns.
 
-## Quick start (development)
+## Quick start
+
+Use the packages from Packagist:
+
+```sh
+composer require m4t1t0/kurrentdb-client
+```
+
+```php
+use Kurrent\Amphp\AmphpKurrentClient;
+
+$client = new AmphpKurrentClient('kurrentdb://admin:changeit@localhost:2113?Tls=false');
+$position = $client->append('orders-42', [
+    \Kurrent\EventData::json('order-placed', ['orderId' => 42]),
+], \Kurrent\ExpectedStreamState::NoStream);
+```
+
+### Development
 
 The docker-compose harness runs a real KurrentDB (insecure mode) and the
 test runner:
@@ -47,8 +65,8 @@ docker compose exec php composer install
 docker compose exec php vendor/bin/phpunit       # acceptance suite vs the real server
 ```
 
-To use the packages in another project while they are not yet published,
-add this repo as a Composer path repository:
+For contributing against local checkouts of the split packages, add this
+repo as a Composer path repository:
 
 ```json
 {
@@ -64,7 +82,7 @@ read demo) is part of the v1.0 definition of done.
 | Read | For |
 |---|---|
 | [`docs/product-spec.md`](docs/product-spec.md) | product rules: identity, runtime floors, release scope, quality flow |
-| [`docs/adr/`](docs/adr/) | the five frozen decisions (pure-PHP first, licenses, packaging, interface shape) |
+| [`docs/adr/`](docs/adr/) | the decision records (ADR-0001…0009): pure-PHP first, licenses, packaging, interface shape, the freeze, auth, persistent subscriptions, liveness/end-state |
 | [`GLOSSARY.md`](GLOSSARY.md) | the project's language — what "revision", "expected state", "capability interface" mean here |
 | [`docs/python-client-api-mapping.md`](docs/python-client-api-mapping.md) | the 1:1 mapping against the Python `kurrentdbclient` reference |
 | [`kurrentdb-php-client-handoff.md`](kurrentdb-php-client-handoff.md) | research ground truth, incl. **§5.9 wire facts** (gRPC-over-HTTP2 gotchas verified on a live server) |
