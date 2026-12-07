@@ -20,7 +20,7 @@ final readonly class PersistentSubscriptionInfo
 {
     /**
      * @param null|string $eventSource the stream name, or `$all` for `$all` groups
-     * @param string $status e.g. "Running"/"Stopped" — server vocabulary, verbatim
+     * @param string $status server vocabulary, verbatim (observed: "Live")
      * @param null|string $lastCheckpointedEventPosition the group's checkpoint
      * @param null|string $startFrom the configured anchor (string form)
      * @param null|string $namedConsumerStrategy the strategy in the server's spelling

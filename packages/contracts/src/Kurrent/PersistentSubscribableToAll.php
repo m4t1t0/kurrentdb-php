@@ -46,6 +46,11 @@ interface PersistentSubscribableToAll extends PersistentSubscribable
      * The subscription is LAZY — the request fires on first iteration, so a
      * missing group surfaces THERE (the catch-all carries the server's
      * `persistent-subscription-does-not-exist` trailer).
+     *
+     * @param CallOptions|null $options per-call knobs — on a live
+     *        subscription `timeoutMs` is ignored (no deadline by design),
+     *        `inactivityTimeoutSec` is the liveness deadline, and `stop()`
+     *        is the terminator
      */
     public function subscribeToPersistentToAll(string $group, ?CallOptions $options = null): PersistentSubscription;
 

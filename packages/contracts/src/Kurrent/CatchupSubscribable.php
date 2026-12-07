@@ -20,9 +20,10 @@ interface CatchupSubscribable
      *
      * @param SubscribeOptions|null $subscribeOptions `SubscribeOptions::stream($revision, ...)`:
      *        null revision = start of stream; `fromEnd` anchors at the end
-     * @param CallOptions|null $options per-call knobs (headers only — a live
-     *        subscription has NO deadline by design: timeoutMs is ignored,
-     *        CatchupSubscription::stop() is the terminator)
+     * @param CallOptions|null $options per-call knobs — on a live
+     *        subscription `timeoutMs` is ignored (no deadline by design),
+     *        `inactivityTimeoutSec` is the liveness deadline (dead-peer
+     *        detection), and `stop()` is the terminator
      */
     public function subscribeToStream(string $stream, ?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription;
 
@@ -31,9 +32,10 @@ interface CatchupSubscribable
      *
      * @param SubscribeOptions|null $subscribeOptions `SubscribeOptions::all($position, ...)`:
      *        null position = start of the log
-     * @param CallOptions|null $options per-call knobs (headers only — a live
-     *        subscription has NO deadline by design: timeoutMs is ignored,
-     *        CatchupSubscription::stop() is the terminator)
+     * @param CallOptions|null $options per-call knobs — on a live
+     *        subscription `timeoutMs` is ignored (no deadline by design),
+     *        `inactivityTimeoutSec` is the liveness deadline (dead-peer
+     *        detection), and `stop()` is the terminator
      */
     public function subscribeToAll(?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription;
 }

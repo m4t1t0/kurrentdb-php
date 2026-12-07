@@ -46,6 +46,10 @@ interface PersistentSubscribable
      * missing group surfaces THERE (the server answers
      * `persistent-subscription-does-not-exist`; the catch-all carries it).
      *
+     * @param CallOptions|null $options per-call knobs — on a live
+     *        subscription `timeoutMs` is ignored (no deadline by design),
+     *        `inactivityTimeoutSec` is the liveness deadline, and `stop()`
+     *        is the terminator
      * @throws Exception\KurrentException on transport failure (from
      *         `getIterator()`)
      */

@@ -28,7 +28,8 @@ final class ResolvedEvent
      * @param \DateTimeImmutable|null $recordedAt when the server recorded it
      * @param string $contentType payload content type per the wire map
      * @param self|null $link the `$>` link event when this envelope resolves
-     *        one (its {@see $eventId} is the ack target — never the link's "")
+     *        one (the `$>` link's own id — the ack target for persistent
+     *        subscriptions)
      */
     public function __construct(
         public readonly string $eventId,

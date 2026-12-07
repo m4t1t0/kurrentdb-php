@@ -12,10 +12,8 @@ namespace Kurrent;
  * wire; knobs the VO does not expose are sent at their official defaults:
  * liveBufferSize 500, readBatchSize 20, historyBufferSize 500,
  * minCheckpointCount 10, maxCheckpointCount 1000, maxSubscriberCount 0
- * (unbounded), extraStatistics false).
- *
- * The `$all`-group variant (CreateReq.Options.all, with its own filter axis)
- * is deliberately out of v0.3 scope: stream-based groups only.
+ * (unbounded), extraStatistics false). The same settings ride BOTH axes —
+ * stream groups and `$all` groups.
  */
 final readonly class PersistentSubscriptionSettings
 {
