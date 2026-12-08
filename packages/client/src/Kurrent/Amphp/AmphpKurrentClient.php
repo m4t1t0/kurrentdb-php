@@ -802,7 +802,12 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                             'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
                             'checkpoint' => $lastPosition = new Position((int) $parsed['commit_position'], (int) $parsed['prepare_position']),
                             'caught_up' => null,
-                            'fell_behind' => null, // handled after the loop (the sentinel's resume anchors flow through $lastPosition/$lastStreamRevision)
+                            // the fell_behind arm has no side effect HERE —
+                            // the resume anchors are picked up by the
+                            // dedicated block right after this match (the
+                            // sentinel's own fields first, the last-delivered
+                            // position as fallback)
+                            'fell_behind' => null,
                             'stream_not_found' => throw new KurrentException('subscription target stream not found'),
                             'unknown' => null,
                             default => throw new KurrentException('unexpected ReadResp content type'),
