@@ -44,7 +44,6 @@ final class GrpcTransport
     {
     }
 
-
     /**
      * A FRESH HttpClient per persistent subscription: the subscription's
      * teardown RSTs a stream whose body writer may still be winding down —
@@ -105,7 +104,7 @@ final class GrpcTransport
         if (!$streaming) {
             $request->setHeader('grpc-timeout', ($timeoutMs * 1000) . 'u'); // a live subscription must not carry a server-side deadline
         }
-        $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.3');
+        $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.5');
         // v0.3 auth: `authorization: Basic <base64(user:pass)>` from the URI's
         // userinfo (ConnectionDetails guards the secret; null = anonymous)
         if (($authorization = $this->connection->authorizationHeader()) !== null) {
