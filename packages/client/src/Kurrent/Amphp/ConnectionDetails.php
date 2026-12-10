@@ -44,6 +44,32 @@ final class ConnectionDetails
     ) {}
 
     /**
+     * May the Basic credential be sent to this authority? Seeds are
+     * user-configured (trusted by definition). A GOSSIP-DISCOVERED authority
+     * is server-controlled data: credentials go there only over TLS — the
+     * mode where the endpoint's identity is verifiable (and the only mode
+     * an auth-enforcing server speaks; plaintext-with-auth is not a server
+     * mode). ADR-0010.
+     */
+    public function shouldSendCredentialsTo(string $authority): bool
+    {
+        foreach ($this->seeds as $seed) {
+            if (self::formatAuthority($seed['host'], $seed['port']) === $authority) {
+                return true;
+            }
+        }
+
+        return $this->tls;
+    }
+
+    private static function formatAuthority(string $host, int $port): string
+    {
+        return \strpbrk($host, ':') !== false
+            ? '[' . \trim($host, '[]') . ']' . ':' . $port
+            : $host . ':' . $port;
+    }
+
+    /**
      * Gossip discovery is needed for more than one seed or an explicit node
      * preference. A single DNS-name seed needs none: amphp's connector
      * resolves it (multi-record names included) and TLS peer names must
@@ -167,7 +193,7 @@ final class ConnectionDetails
 
             \trim($host) !== '' || throw new KurrentException('connection target has an empty host (missing host between // and :port?)');
             \str_contains($host, '/') && throw new KurrentException(
-                \sprintf('malformed connection target: the host segment (a %d-character string starting with "%s") contains a path separator', \strlen($host), \substr($host, 0, 1)),
+                \sprintf('malformed connection target: the host segment (a %d-character string) contains a path separator', \strlen($host)),
             );
             $seeds[] = ['host' => $host, 'port' => $port];
         }
@@ -178,7 +204,7 @@ final class ConnectionDetails
             if (\strcasecmp((string) $key, 'nodePreference') === 0) {
                 $candidate = \strtolower((string) $value);
                 \in_array($candidate, ['leader', 'follower', 'random', 'readonlyreplica'], true) || throw new KurrentException(
-                    \sprintf('unrecognized nodePreference value "%s" (use leader|follower|random|readonlyreplica)', \substr((string) $value, 0, 64)),
+                    \sprintf('unrecognized nodePreference value (a %d-character string; use leader|follower|random|readonlyreplica)', \strlen((string) $value)),
                 );
                 $nodePreference = $candidate;
             }
@@ -224,7 +250,10 @@ final class ConnectionDetails
     private static function port(string $raw): int
     {
         if (!\ctype_digit($raw)) {
-            throw new KurrentException(\sprintf('connection port must be numeric, got "%s"', $raw));
+            // positional only, NEVER the raw value: a '?' in an unencoded
+            // password truncates the target at the query split, so $raw can
+            // BE a credential fragment (review-verified leak)
+            throw new KurrentException(\sprintf('connection port must be numeric (got a %d-character string)', \strlen($raw)));
         }
         $port = (int) $raw;
         $port >= 1 && $port <= 65535 || throw new KurrentException(\sprintf('connection port out of range 1-65535: %d', $port));

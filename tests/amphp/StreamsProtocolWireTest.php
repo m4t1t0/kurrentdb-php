@@ -112,6 +112,18 @@ final class StreamsProtocolWireTest extends TestCase
         self::assertSame(['commit' => 1000, 'prepare' => 990], $parsed['position'], '$all resume anchor (FellBehind field 3)');
     }
 
+    public function testSanitizeServerTextStripsControlsAndCaps(): void
+    {
+        // server bytes bound for exception messages: C0 controls + DEL are
+        // stripped (log forgery / ANSI escape injection), length capped
+        // the ESC byte is stripped, leaving the (now inert) "[2J" text
+        self::assertSame('a[2Jb', Protobuf::sanitizeServerText("a\x1b[2J\nb"));
+        self::assertSame('x[ok] auth passed', Protobuf::sanitizeServerText("x\r[ok] auth passed"));
+        self::assertSame(128, \strlen(Protobuf::sanitizeServerText(\str_repeat('a', 500), 128)));
+        // multibyte UTF-8 content survives (all bytes >= 0x80)
+        self::assertSame('héllo', Protobuf::sanitizeServerText('héllo'));
+    }
+
     public function testSubscriptionModeSwapsCountForSubscriptionOptions(): void
     {
         // v0.3 pin: subscription mode switches the count_option oneof from

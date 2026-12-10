@@ -1,6 +1,6 @@
 {
     "name": "m4t1t0/kurrentdb-client",
-    "description": "Pure-PHP gRPC client for KurrentDB built on amphp (async HTTP/2). Pre-v0.1 scaffolding; implements m4t1t0/kurrentdb-contracts.",
+    "description": "Pure-PHP gRPC client for KurrentDB built on amphp (async HTTP/2); implements m4t1t0/kurrentdb-contracts (frozen core + subscription/discovery capabilities).",
     "license": "MIT",
     "type": "library",
     "require": {

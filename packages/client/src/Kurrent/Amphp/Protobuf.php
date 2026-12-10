@@ -176,6 +176,19 @@ final class Protobuf
     }
 
     /** gRPC message framing: compression flag byte (0) + big-endian uint32 length. */
+    /**
+     * Server-controlled text bound for exception messages / logs: strip C0
+     * controls + DEL (bytes < 0x20 and 0x7F — newline/carriage-return/ANSI
+     * escape forgery, log injection) and cap the length. Byte-based: safe
+     * for UTF-8 content (multibyte sequences are all >= 0x80).
+     */
+    public static function sanitizeServerText(string $value, int $cap = 256): string
+    {
+        $stripped = \preg_replace('/[\x00-\x1F\x7F]/', '', $value) ?? $value;
+
+        return \substr($stripped, 0, $cap);
+    }
+
     public static function grpcFrame(string $message): string
     {
         return "\x00" . \pack('N', \strlen($message)) . $message;

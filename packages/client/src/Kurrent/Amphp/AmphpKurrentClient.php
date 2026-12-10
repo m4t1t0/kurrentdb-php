@@ -368,6 +368,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             recordedAt: self::createdDate($created),
             contentType: $event['content_type'] ?? EventData::CONTENT_TYPE_OCTET_STREAM,
             link: $linkEvent === null ? null : $this->resolvedEvent($linkEvent), // the $> link's OWN envelope (its id is the ack target)
+            retryCount: $event['retry_count'] ?? null,
         );
     }
 
@@ -658,6 +659,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                     $subscription->markEnded(SubscriptionEndState::Failed);
                     throw new ServiceUnavailableException('persistent subscription read was cancelled unexpectedly', previous: $error);
                 }
+                $subscription->markEnded(SubscriptionEndState::ClientStopped);
             } catch (TimeoutException $error) {
                 $subscription->markEnded(SubscriptionEndState::Failed);
                 throw new DeadlineExceededException($error->getMessage(), previous: $error);
@@ -739,7 +741,38 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $subscribeOptions->filter,
             $options,
             clientSideBelt: false,
+            allAxis: true,
         );
+    }
+
+    /**
+     * The fell-behind resume anchors for one sentinel frame.
+     *
+     * Priority: the sentinel's OWN checkpoint fields (axis-gated —
+     * stream_revision is honored only on the stream axis, position only on
+     * `$all`; a mismatched field is ignored, never forwarded to the wrong
+     * factory type), then the last delivered event on the SAME axis.
+     * Both values null = no anchor: the caller keeps its previous resume
+     * anchor (initially the subscription's original anchor).
+     *
+     * @return array{0: null|int, 1: null|array{0:int,1:int}}
+     */
+    private static function fellBehindResume(array $parsed, ?int $lastStreamRevision, ?Position $lastPosition, bool $allAxis): array
+    {
+        if (!$allAxis && isset($parsed['stream_revision'])) {
+            return [(int) $parsed['stream_revision'], null];
+        }
+        if ($allAxis && isset($parsed['position'])) {
+            return [null, [(int) $parsed['position']['commit'], (int) $parsed['position']['prepare']]];
+        }
+        if ($allAxis && $lastPosition !== null) {
+            return [null, [$lastPosition->commitPosition, $lastPosition->preparePosition]];
+        }
+        if (!$allAxis && $lastStreamRevision !== null) {
+            return [$lastStreamRevision, null];
+        }
+
+        return [null, null];
     }
 
     /**
@@ -751,7 +784,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      * yielded. `stop()` cancels the pending read — the generator finishes
      * cleanly and the transport closes in `finally`.
      */
-    private function buildSubscription(\Closure $requestFactory, null|ReadFilter $filter, ?CallOptions $options, bool $clientSideBelt): CatchupSubscription
+    private function buildSubscription(\Closure $requestFactory, null|ReadFilter $filter, ?CallOptions $options, bool $clientSideBelt, bool $allAxis = false): CatchupSubscription
     {
         $cancellation = new DeferredCancellation();
         $token = $cancellation->getCancellation();
@@ -818,22 +851,13 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         // re-anchor budget turns a hostile endless fell-behind
                         // loop into a typed failure instead of a client DoS
                         if (($parsed['type'] ?? null) === 'fell_behind') {
-                            if (isset($parsed['stream_revision'])) {
-                                $resumeStream = (int) $parsed['stream_revision'];
-                                $resumeAll = null;
-                            } elseif (isset($parsed['position'])) {
-                                $resumeAll = [(int) $parsed['position']['commit'], (int) $parsed['position']['prepare']];
-                                $resumeStream = null;
-                            } elseif ($lastPosition !== null) {
-                                $resumeAll = [$lastPosition->commitPosition, $lastPosition->preparePosition];
-                                $resumeStream = null;
-                            } elseif ($lastStreamRevision !== null) {
-                                $resumeStream = $lastStreamRevision;
-                                $resumeAll = null;
+                            [$newResumeStream, $newResumeAll] = self::fellBehindResume($parsed, $lastStreamRevision, $lastPosition, $allAxis);
+                            if ($newResumeStream !== null || $newResumeAll !== null) {
+                                $resumeStream = $newResumeStream;
+                                $resumeAll = $newResumeAll;
                             }
-                            // no anchor at all: keep streaming from where the
-                            // server re-synced itself (the sentinel means the
-                            // server is already catching up)
+                            // no new anchor: keep the previous resume anchor
+                            // (initially the subscription's original anchor)
                             $reanchors >= 10 && throw new KurrentException(
                                 'subscription fell behind too many times (10 re-anchors) — the server cannot keep up',
                             );
@@ -864,6 +888,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         $subscription->markEnded(SubscriptionEndState::Failed);
                         throw new ServiceUnavailableException('subscription read was cancelled unexpectedly', previous: $error);
                     }
+                    // abandonment (the handle's destructor cancelled the same
+                    // token) ends the same way stop() does — mark it so the
+                    // lifecycle promise ("always set after completion") holds
+                    $subscription->markEnded(SubscriptionEndState::ClientStopped);
                     return;
                 } catch (TimeoutException $error) {
                     // the liveness deadline (inactivityTimeoutSec) trips

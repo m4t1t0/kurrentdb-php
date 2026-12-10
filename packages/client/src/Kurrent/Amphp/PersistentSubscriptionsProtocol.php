@@ -160,6 +160,12 @@ final class PersistentSubscriptionsProtocol
         }
 
         $parsed = ['type' => 'event', 'event' => self::parseRecordedEvent($readEvent->getEvent())];
+        // retry_count (ReadEvent field 5, oneof with no_retry_count=6): how
+        // many times the group already delivered this event — poison-pill
+        // handling on the consumer side
+        if ($readEvent->hasRetryCount()) {
+            $parsed['event'] = [...$parsed['event'], 'retry_count' => $readEvent->getRetryCount()];
+        }
         // the $> link's OWN envelope: when the group delivers a resolved link,
         // the ACK/NACK correlation id is the LINK's id (the event the group
         // tracks) — the handle must ack the link, not the resolved target
@@ -203,8 +209,10 @@ final class PersistentSubscriptionsProtocol
     }
 
     /** shared.UUID oneof: structured=1 | string=2 (same parse as streams). */
-    private static function parseUuid(UUID $id): string
+    private static function parseUuid(mixed $id): string
     {
+        // a null/malformed id is a broken frame, not a TypeError (typed contract)
+        $id instanceof UUID || throw new KurrentException('event id missing on the wire');
         $structured = $id->getStructured();
         if ($structured !== null) {
             $most = $structured->getMostSignificantBits();
@@ -524,7 +532,7 @@ final class PersistentSubscriptionsProtocol
      */
     private static function capped(string $value): string
     {
-        return \substr($value, 0, 256);
+        return Protobuf::sanitizeServerText($value);
     }
 
     /**

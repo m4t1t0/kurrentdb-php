@@ -65,6 +65,33 @@ final class LegacyRedirectTest extends TestCase
         }
     }
 
+    public function testConsumerTooSlowAbortedMapsToTheTypedException(): void
+    {
+        $method = new \ReflectionMethod(GrpcTransport::class, 'assertCompleted');
+        $transport = new GrpcTransport(ConnectionDetails::parse('kurrentdb://kurrentdb:2113?Tls=false'));
+
+        // ABORTED (6) + the server's "Consumer too slow" message (the Python
+        // mapping's legacy convention — gated on BOTH, never sniffed alone)
+        $response = $this->fakeResponse(['grpc-status' => '6', 'grpc-message' => 'Consumer too slow']);
+        try {
+            $method->invoke($transport, $response, 'probe');
+            self::fail('ABORTED "Consumer too slow" must surface ConsumerTooSlowException');
+        } catch (\Kurrent\Exception\ConsumerTooSlowException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // a different ABORTED falls through to the catch-all, never misclassified
+        $response = $this->fakeResponse(['grpc-status' => '6', 'grpc-message' => 'something else aborted']);
+        try {
+            $method->invoke($transport, $response, 'probe');
+            self::fail('generic ABORTED must fail typed');
+        } catch (\Kurrent\Exception\ConsumerTooSlowException) {
+            self::fail('generic ABORTED must not be misclassified as consumer-too-slow');
+        } catch (\Kurrent\Exception\KurrentException $exception) {
+            self::assertStringContainsString('grpc-status=6', $exception->getMessage());
+        }
+    }
+
     public function testMalformedRedirectTrailersFallThroughToTheTypedFailure(): void
     {
         $method = new \ReflectionMethod(GrpcTransport::class, 'assertCompleted');

@@ -106,8 +106,11 @@ final class GrpcTransport
         }
         $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.5');
         // v0.3 auth: `authorization: Basic <base64(user:pass)>` from the URI's
-        // userinfo (ConnectionDetails guards the secret; null = anonymous)
-        if (($authorization = $this->connection->authorizationHeader()) !== null) {
+        // userinfo (ConnectionDetails guards the secret; null = anonymous) —
+        // gated per authority (ADR-0010): a gossip-discovered endpoint gets
+        // the credential only over TLS, never in plaintext
+        if ($this->connection->shouldSendCredentialsTo($authority)
+            && ($authorization = $this->connection->authorizationHeader()) !== null) {
             $request->setHeader('authorization', $authorization);
         }
         if ($requiresLeader) {
@@ -485,10 +488,19 @@ final class GrpcTransport
                 && throw new WrongExpectedVersionException(
                     null,
                     null,
-                    \sprintf('%s (the stream "%s" changed: unexpected expected state)', $context, \substr($trailerStreamName, 0, 128)),
+                    \sprintf('%s (the stream "%s" changed: unexpected expected state)', $context, Protobuf::sanitizeServerText($trailerStreamName, 128)),
                 );
 
-            throw new KurrentException(\sprintf('%s (unknown exception trailer "%s")', $context, \substr($exceptionTrailer, 0, 64)));
+            throw new KurrentException(\sprintf('%s (unknown exception trailer "%s")', $context, Protobuf::sanitizeServerText($exceptionTrailer, 64)));
+        }
+
+        // ABORTED "Consumer too slow" (the Python mapping's legacy convention —
+        // python-client-api-mapping.md:323): the gRPC status gates it, the
+        // server's own message confirms it (never UNKNOWN-string-sniffing)
+        if ($status === '6' && $message !== null && \stripos($message, 'Consumer too slow') !== false) {
+            throw new \Kurrent\Exception\ConsumerTooSlowException(
+                \sprintf('%s (grpc-status=6: %s)', $context, Protobuf::sanitizeServerText($message)),
+            );
         }
 
         $typed = match ($status) {
@@ -499,7 +511,7 @@ final class GrpcTransport
         };
 
         // server-controlled text is capped: grpc-message is log-spoofing surface
-        $detail = $message !== null && $message !== '' ? ': ' . \substr($message, 0, 256) : '';
+        $detail = $message !== null && $message !== '' ? ': ' . Protobuf::sanitizeServerText($message) : '';
         throw new ($typed ?? KurrentException::class)(\sprintf('%s (grpc-status=%s%s)', $context, $status, $detail));
     }
 

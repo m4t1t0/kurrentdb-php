@@ -117,6 +117,33 @@ final class PersistentSubscriptionsWireTest extends TestCase
         self::assertStringContainsString('1200', $getInfo, 'all (GetInfoReq.Options field 2, empty) on the $all axis');
     }
 
+    public function testPersistentReadParsesRetryCount(): void
+    {
+        // ReadEvent.retry_count (field 5, oneof with no_retry_count=6) rides
+        // the envelope: poison-pill handling on the consumer side
+        $readResp = new \Event_store\Client\Persistent_subscriptions\ReadResp();
+        $readEvent = new \Event_store\Client\Persistent_subscriptions\ReadResp\ReadEvent();
+        $recorded = new \Event_store\Client\Persistent_subscriptions\ReadResp\ReadEvent\RecordedEvent();
+        $recorded->setId((new \Event_store\Client\UUID())->setString('00000000-0000-4000-8000-000000000001'));
+        $readEvent->setEvent($recorded);
+        $readEvent->setRetryCount(3);
+        $readResp->setEvent($readEvent);
+
+        $parsed = PersistentSubscriptionsProtocol::parseReadResponse($readResp->serializeToString());
+        self::assertSame('event', $parsed['type']);
+        self::assertSame(3, $parsed['event']['retry_count'] ?? null);
+
+        $fresh = new \Event_store\Client\Persistent_subscriptions\ReadResp\ReadEvent();
+        $freshRecorded = new \Event_store\Client\Persistent_subscriptions\ReadResp\ReadEvent\RecordedEvent();
+        $freshRecorded->setId((new \Event_store\Client\UUID())->setString('00000000-0000-4000-8000-000000000002'));
+        $fresh->setEvent($freshRecorded);
+        $fresh->setNoRetryCount(new \Event_store\Client\PBEmpty());
+        $resp2 = new \Event_store\Client\Persistent_subscriptions\ReadResp();
+        $resp2->setEvent($fresh);
+        $parsed2 = PersistentSubscriptionsProtocol::parseReadResponse($resp2->serializeToString());
+        self::assertArrayNotHasKey('retry_count', $parsed2['event'], 'no_retry_count stays absent (null on the envelope)');
+    }
+
     public function testAckAndNackCarryCorrelationIdAndEventId(): void
     {
         $ackHex = \bin2hex(PersistentSubscriptionsProtocol::ackReq('sub-id-1', 'e8998d58-9a55-4a0f-a5aa-c2d7c45a5df5'));

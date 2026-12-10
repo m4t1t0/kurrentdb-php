@@ -37,6 +37,7 @@ final class ConnectionDetailsTest extends TestCase
             'kurrentdb://user:secret42@host:abc',       // port parse error
             'kurrentdb://user:secret42@/host',          // empty target
             'kurrentdb://user:pa/ss@host:abc',          // '/' in password + port error (old redactor missed this)
+            'kurrentdb://svc:secret42?x@h',             // '?' in password truncates at the query split -> fragment reaches port()
         ] as $uri) {
             try {
                 ConnectionDetails::parse($uri);
@@ -107,6 +108,24 @@ final class ConnectionDetailsTest extends TestCase
     }
 
     // --- v0.3 auth: the credential becomes the authorization header ----------
+
+    public function testCredentialsOnlyFlowToSeedsOrTlsDiscoveredEndpoints(): void
+    {
+        // seeds are user-configured (trusted); a gossip-discovered authority
+        // is server-controlled data — credentials go there only over TLS
+        $plain = ConnectionDetails::parse('kurrentdb://admin:changeit@node-a:2113?Tls=false');
+        self::assertTrue($plain->shouldSendCredentialsTo('node-a:2113'), 'a seed always receives the credential');
+        self::assertFalse($plain->shouldSendCredentialsTo('attacker.example:443'), 'a discovered endpoint gets NO credential over plaintext');
+
+        $tls = ConnectionDetails::parse('kurrentdb://admin:changeit@node-a:2113?Tls=true');
+        self::assertTrue($tls->shouldSendCredentialsTo('node-a:2113'));
+        self::assertTrue($tls->shouldSendCredentialsTo('leader.example:2113'), 'over TLS the discovered endpoint is identity-verifiable');
+
+        // bracketed IPv6 seeds format for comparison the same way authorities do
+        $v6 = ConnectionDetails::parse('kurrentdb://admin:changeit@[::1]:2113?Tls=false');
+        self::assertTrue($v6->shouldSendCredentialsTo('[::1]:2113'));
+        self::assertFalse($v6->shouldSendCredentialsTo('::1:2113'));
+    }
 
     public function testAuthorizationHeaderEncodesBasicCredentials(): void
     {

@@ -253,8 +253,9 @@ abstract class KurrentClientContractTestCase extends TestCase
         $stream = $this->newStreamName();
         $client->append($stream, [\Kurrent\EventData::json('mine', [])], ExpectedStreamState::NoStream);
 
-        // include = only matching events: expressed on the wire as a
-        // negative-lookahead regex (the server filter always excludes)
+        // include = only matching events: on the wire this is the prefix
+        // list (the server filter INCLUDES matches — wire-verified); the
+        // EXCLUDE direction is the negative-lookahead regex
         $filter = new \Kurrent\ReadFilter(\Kurrent\ReadFilterKind::StreamName, [$stream], include: true);
         $seen = [];
         foreach ($client->readAllEvents(\Kurrent\ReadOptions::all(filter: $filter)) as $resolved) {

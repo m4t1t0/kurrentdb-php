@@ -88,7 +88,7 @@ final class RichStatusDecoder
         $fields = Protobuf::fields($payload);
         $expected = self::revision(Protobuf::field($fields, 2));
         $actual = self::revision(Protobuf::field($fields, 3));
-        $stream = \substr((string) (Protobuf::field($fields, 1) ?? ''), 0, 128); // server bytes, log-spoofing surface (same cap as the trailer path)
+        $stream = Protobuf::sanitizeServerText((string) (Protobuf::field($fields, 1) ?? ''), 128); // server bytes, log-spoofing surface (same cap as the trailer path)
 
         return new WrongExpectedVersionException(
             currentRevision: $actual, // already mapped (int | sentinel string | null)
@@ -100,7 +100,7 @@ final class RichStatusDecoder
     /** StreamTombstonedErrorDetails / StreamDeletedErrorDetails: stream=1 (string). */
     private static function streamDeleted(string $payload, string $context): \Throwable
     {
-        $stream = \substr((string) (Protobuf::field(Protobuf::fields($payload), 1) ?? ''), 0, 128); // server bytes, log-spoofing surface
+        $stream = Protobuf::sanitizeServerText((string) (Protobuf::field(Protobuf::fields($payload), 1) ?? ''), 128); // server bytes, log-spoofing surface
 
         return new StreamDeletedException(\sprintf('%s (the stream "%s" is tombstoned/deleted)', $context, $stream));
     }
