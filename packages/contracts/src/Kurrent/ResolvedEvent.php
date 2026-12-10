@@ -30,6 +30,9 @@ final class ResolvedEvent
      * @param self|null $link the `$>` link event when this envelope resolves
      *        one (the `$>` link's own id — the ack target for persistent
      *        subscriptions)
+     * @param int|null $retryCount persistent deliveries only: how many times
+     *        the group already delivered this event (0 = first delivery);
+     *        null on every other read path
      */
     public function __construct(
         public readonly string $eventId,
@@ -42,6 +45,7 @@ final class ResolvedEvent
         public readonly null|\DateTimeImmutable $recordedAt = null,
         public readonly string $contentType = EventData::CONTENT_TYPE_OCTET_STREAM,
         public readonly null|self $link = null,
+        public readonly null|int $retryCount = null,
     ) {}
 
     /** True when this envelope carries a `$>` link resolution. */

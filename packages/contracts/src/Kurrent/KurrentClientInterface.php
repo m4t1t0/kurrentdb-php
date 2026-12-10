@@ -26,7 +26,7 @@ interface KurrentClientInterface
      * @param iterable<EventData> $events events in append order (same call retries
      *        are idempotent: event ids are client-assigned and deduplicated by the server)
      * @param int|ExpectedStreamState $expected optimistic-concurrency precondition
-     * @param CallOptions|null $options per-call knobs (timeout, headers)
+     * @param CallOptions|null $options per-call knobs (timeout, liveness deadline)
      * @return int the `$all` **commit position** of the last appended event —
      *         poll downstream processors until they reach it
      * @throws Exception\WrongExpectedVersionException mismatch of expected state
@@ -49,7 +49,7 @@ interface KurrentClientInterface
      *        from the Python client — see ADR-0005). Single-stream reads
      *        apply the filter CLIENT-side (the wire filter axis is a
      *        `$all` feature).
-     * @param CallOptions|null $options per-call knobs (timeout, headers)
+     * @param CallOptions|null $options per-call knobs (timeout, liveness deadline)
      * @return list<ResolvedEvent> in read direction order
      * @throws Exception\KurrentException
      */
@@ -70,8 +70,9 @@ interface KurrentClientInterface
      *
      * @param string $stream stream name
      * @param ReadOptions|null $readOptions `ReadOptions::stream($revision, ...)`:
-     *        null revision = start of stream
-     * @param CallOptions|null $options per-call knobs (timeout, headers)
+     *        null revision = start of stream (forwards) / stream end
+     *        (backwards — `readAll()` documents the full anchor rules)
+     * @param CallOptions|null $options per-call knobs (timeout, liveness deadline)
      * @return \Generator<int, ResolvedEvent, void, null>
      * @throws Exception\KurrentException
      */
@@ -83,8 +84,8 @@ interface KurrentClientInterface
      * Pairing semantics per {@see reader()}.
      *
      * @param ReadOptions|null $readOptions `ReadOptions::all($position, ...)`:
-     *        null position = start of the log
-     * @param CallOptions|null $options per-call knobs (timeout, headers)
+     *        null position = start of the log (forwards) / log end (backwards)
+     * @param CallOptions|null $options per-call knobs (timeout, liveness deadline)
      * @return \Generator<int, ResolvedEvent, void, null>
      */
     public function readAllEvents(?ReadOptions $readOptions = null, ?CallOptions $options = null): \Generator;

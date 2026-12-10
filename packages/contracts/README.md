@@ -14,5 +14,6 @@ separate capability interfaces (subscriptions, stream-metadata management).
 **License:** MIT for this code; generated protobuf artifacts (none currently
 in this package) carry Apache-2.0 attribution per adr-0002.
 
-Status: pre-1.0 scaffolding — interface frozen in design (ADR-0005), tag lands
-with the first release.
+Status: **v1.3.0 on Packagist** — the frozen interface (ADR-0005) plus the
+post-freeze capability interfaces; see the root README's Status table for the
+full surface.

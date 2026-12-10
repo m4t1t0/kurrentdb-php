@@ -7,8 +7,8 @@ namespace Kurrent;
 /**
  * Capability interface: server-managed persistent subscription groups (added
  * post-freeze — implementing it is OPTIONAL for a `KurrentClientInterface`
- * implementation). v0.3 scope: STREAM-based groups; `$all`-based groups
- * (with their own filter axis) are a later addition.
+ * implementation). `$all`-based groups ride
+ * {@see PersistentSubscribableToAll} (which extends this interface).
  *
  * A group persists on the server across consumers and restarts: redelivery,
  * competing consumers and checkpoints are the SERVER's job (the catch-up

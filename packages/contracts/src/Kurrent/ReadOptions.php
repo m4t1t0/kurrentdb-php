@@ -9,8 +9,10 @@ namespace Kurrent;
  * query: where to read from, direction, limits, link resolution, filter.
  *
  * Construct over the position axis in use:
- *  - `ReadOptions::stream($revision, ...)`: single stream (null = start)
- *  - `ReadOptions::all($position, ...)`: `$all` (null = start of log)
+ *  - `ReadOptions::stream($revision, ...)`: single stream (null = start
+ *    forwards / stream end backwards)
+ *  - `ReadOptions::all($position, ...)`: `$all` (null = start of log
+ *    forwards / log end backwards)
  *
  * There is no implicit filter and no `sys.maxsize` sentinel: `limit = null`
  * means unbounded.
