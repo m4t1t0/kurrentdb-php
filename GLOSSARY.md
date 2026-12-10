@@ -101,7 +101,8 @@ _Avoid_: reading it as a per-call routing knob (it is a connect-time choice)
 **Authority**:
 The `host:port` (IPv6 re-bracketed) a gRPC request targets — gossip-discovered
 and health-verified, or the first seed when discovery is off. Resolved AFTER
-readiness so discovery can bind it.
+readiness so discovery can bind it. Credentials flow to seeds always and to
+discovered authorities only over TLS (ADR-0010).
 _Avoid_: "endpoint URL" (the scheme lives separately in the client)
 
 **Client-side belt**:
@@ -178,7 +179,7 @@ A permanent, unrecoverable stream end marked by a `$streamDeleted` event; append
 _Avoid_: delete (different semantics)
 
 **Global commit position**:
-The `$all` log tail's commit position — **inclusive** (the last event's own position); a checkpoint resumes from the NEXT event, not this one.
+The `$all` log tail's commit position — **inclusive** (the last event's own position); resuming FROM it re-delivers that event (anchors are inclusive — see the Checkpoint entry).
 _Avoid_: "latest position" without the inclusive/exclusive qualifier
 
 **Server-side filter**:

@@ -31,7 +31,7 @@ grpc-target            = ( hostname | ip-address ) , ":" , port-number ;   # mis
 - `+discover`: one cluster domain; DNS resolution; preferred node selected from gossip.
 - `Tls=true` is the **default** (must say `Tls=false` explicitly for insecure);
   with Tls, `username:password` are required.
-- Unknown query fields → error; duplicate fields: first value wins; case-insensitive.
+- Unknown query fields → error in Python; DIVERGENCE (PHP, recorded): unknown/`KeepAlive*` fields are parsed-and-ignored (they are official-client knobs this client doesn't use yet — a loud error would break forward-compatible connection strings); duplicate fields: first value wins; case-insensitive.
 
 ### 1.2 Query-string options
 
@@ -385,7 +385,7 @@ Reference repeats `timeout=` + `credentials=` on ~40 signatures. Proposals:
 | stream metadata get/set (Struct dict) | `readStreamMetadata(id): array{array<string,mixed>, int\|ExpectedStreamState}`; `writeStreamMetadata(id, array, guard)` |
 | `get_current_version`, `get_commit_position` | `currentVersion(id): int\|ExpectedStreamState`; `globalCommitPosition(): int` |
 | `StreamState.ANY/NO_STREAM/EXISTS` | `ExpectedStreamState` enum (no backing ints) |
-| esdb/kdb/kurrentdb[+discover]:// | same URI grammar frozen |
+| esdb/kdb/kurrentdb[+discover]:// | DIVERGENCE (PHP, recorded): only `kurrentdb://` is accepted (other schemes reject loudly); `+discover://` DNS seeds are a later capability. Multi-seed `kurrentdb://a,b,c` + `nodePreference` (gossip) shipped in v0.3. |
 | exceptions (§7) | typed subset + catch-all `KurrentException` |
 
 ---

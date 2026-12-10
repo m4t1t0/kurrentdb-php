@@ -80,8 +80,10 @@ recorded here so a future contributor does not re-derive them.
    (`SubscriptionLifecycle.endState()`), NOT an addition to the tagged
    `CatchupSubscription`/`PersistentSubscription` interfaces — same
    implementer-BC reasoning as ADR-0008. States are first-wins
-   (ClientStopped / ServerEnded / Failed); a server-initiated exchange end
-   surfaces BOTH as a typed failure AND endState=Failed.
+   (ClientStopped / ServerEnded / Failed): a clean server-initiated EOF
+   (grpc-status 0) marks ServerEnded and throws the typed failure; a
+   status-mapped failure (e.g. deleting a subscribed group) marks Failed
+   and throws the mapped typed exception.
 5. **Dead-peer simulation moved out of the acceptance suite.** A local
    fake-server harness reproduced the frozen-peer byte pattern but the
    test proved timing-flaky under the event loop; the knob's mechanism

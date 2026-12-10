@@ -20,10 +20,14 @@ Standards axis reads this file.
    (`packages/contracts/src/Kurrent/`); client implementation → sub-namespace
    `Kurrent\Amphp\` (`packages/client/src/Kurrent/Amphp/`), never the same
    namespace as another package's classes.
-4. **Value objects** are `final readonly` classes with promoted public
-   properties and named constructors for each legitimate construction path
+4. **Value objects** are `final` classes whose properties are all
+   `readonly` (a `final readonly class` where the VO has no constructor
+   logic — see the post-freeze VOs) with promoted public properties and
+   named constructors for each legitimate construction path
    (see `EventData::json()/bytes()/newId()`); constructors validate
-   representation exclusivity (see `ReadOptions`).
+    representation exclusivity (see `ReadOptions`). Adding
+   class-level `readonly` to the frozen 1.0 VOs is itself a tagged-surface
+   change: do it deliberately in a minor, never as a drive-by.
 5. **One responsibility per class** in the client: wire codec split from
    message shapes split from transport (`Protobuf.php`, `StreamsProtocol.php`,
    `ContentStream.php`, client class). No grab-bag util classes.

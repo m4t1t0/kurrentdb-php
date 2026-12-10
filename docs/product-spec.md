@@ -26,8 +26,10 @@ and `<gh-handle>/kurrentdb-client`, built around the
   `^8.4 || ^8.5`; CI matrix runs both). The earlier single-floor decision
   (2026-11-07) was superseded on 2026-11-09 when PHP 8.5 shipped; the
   interface keeps 8.4-compatible syntax.
-- amphp async-first API with an in-package thin blocking facade (block-style
-  helper) so synchronous event-sourcing stacks can use the client directly.
+- Synchronous API surface over the amphp async transport (the `sync()`
+  Revolt suspension), so synchronous event-sourcing stacks can use the
+  client directly. A public async-first surface is a later capability
+  (the v1.0 blocking facade is the inverse shape — see Definition of done).
 - Event payloads are raw bytes (`string`); helper e.g.
   `EventData::json(type, payload)` provides convenience.
 - Typed exceptions shared between implementations (WrongExpectedVersion,
@@ -132,6 +134,12 @@ and `<gh-handle>/kurrentdb-client`, built around the
   the pre-SETTINGS handshake is not watchable) and
   `SubscriptionLifecycle.endState()` (post-mortem: why an iterator ended —
   ClientStopped / ServerEnded / Failed).
+- **Explicitly deferred (recorded 2026-12-10 review)**: programmatic
+  connection-options constructor (URI-only today); stream-metadata
+  capability interface (never landed; the v1.0 DoD below omits it
+  deliberately until scoped); client `close()` + `connection-name`
+  metadata parity; automatic re-resolution on leader changes (the typed
+  `NotLeaderException` redirect stays the caller's tool).
 - **v1.0 (definition of done)**: core API parity with the Python
   `kurrentdbclient` — append with expected state, single-stream + `$all`
   reads, both subscription types, typed exceptions, blocking facade — plus
