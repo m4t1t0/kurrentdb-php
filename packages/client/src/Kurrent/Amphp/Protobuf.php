@@ -175,7 +175,6 @@ final class Protobuf
         return null;
     }
 
-    /** gRPC message framing: compression flag byte (0) + big-endian uint32 length. */
     /**
      * Server-controlled text bound for exception messages / logs: strip C0
      * controls + DEL (bytes < 0x20 and 0x7F — newline/carriage-return/ANSI
@@ -189,6 +188,7 @@ final class Protobuf
         return \substr($stripped, 0, $cap);
     }
 
+    /** gRPC message framing: compression flag byte (0) + big-endian uint32 length. */
     public static function grpcFrame(string $message): string
     {
         return "\x00" . \pack('N', \strlen($message)) . $message;

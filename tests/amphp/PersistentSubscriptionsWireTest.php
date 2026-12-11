@@ -141,7 +141,7 @@ final class PersistentSubscriptionsWireTest extends TestCase
         $resp2 = new \Event_store\Client\Persistent_subscriptions\ReadResp();
         $resp2->setEvent($fresh);
         $parsed2 = PersistentSubscriptionsProtocol::parseReadResponse($resp2->serializeToString());
-        self::assertArrayNotHasKey('retry_count', $parsed2['event'], 'no_retry_count stays absent (null on the envelope)');
+        self::assertSame(0, $parsed2['event']['retry_count'] ?? null, 'no_retry_count normalizes to 0 on the persistent path (never null there)');
     }
 
     public function testAckAndNackCarryCorrelationIdAndEventId(): void

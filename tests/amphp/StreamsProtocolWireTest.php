@@ -122,6 +122,7 @@ final class StreamsProtocolWireTest extends TestCase
         self::assertSame(128, \strlen(Protobuf::sanitizeServerText(\str_repeat('a', 500), 128)));
         // multibyte UTF-8 content survives (all bytes >= 0x80)
         self::assertSame('héllo', Protobuf::sanitizeServerText('héllo'));
+        self::assertSame('ab', Protobuf::sanitizeServerText("a\x7Fb"), 'DEL stripped too');
     }
 
     public function testSubscriptionModeSwapsCountForSubscriptionOptions(): void

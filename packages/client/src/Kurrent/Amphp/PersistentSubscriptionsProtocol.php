@@ -162,10 +162,11 @@ final class PersistentSubscriptionsProtocol
         $parsed = ['type' => 'event', 'event' => self::parseRecordedEvent($readEvent->getEvent())];
         // retry_count (ReadEvent field 5, oneof with no_retry_count=6): how
         // many times the group already delivered this event — poison-pill
-        // handling on the consumer side
-        if ($readEvent->hasRetryCount()) {
-            $parsed['event'] = [...$parsed['event'], 'retry_count' => $readEvent->getRetryCount()];
-        }
+        // handling on the consumer side. Normalized here to an int on the
+        // persistent path (no_retry_count = never retried = 0; wire-verified
+        // live: first delivery 0, after a nack-retry 1) so null on the
+        // envelope means exactly "not a persistent delivery".
+        $parsed['event'] = [...$parsed['event'], 'retry_count' => $readEvent->hasRetryCount() ? $readEvent->getRetryCount() : 0];
         // the $> link's OWN envelope: when the group delivers a resolved link,
         // the ACK/NACK correlation id is the LINK's id (the event the group
         // tracks) — the handle must ack the link, not the resolved target
@@ -208,25 +209,10 @@ final class PersistentSubscriptionsProtocol
         ];
     }
 
-    /** shared.UUID oneof: structured=1 | string=2 (same parse as streams). */
+    /** shared.UUID oneof: structured=1 | string=2 — the streams parser is the ONE implementation (same generated UUID type). */
     private static function parseUuid(mixed $id): string
     {
-        // a null/malformed id is a broken frame, not a TypeError (typed contract)
-        $id instanceof UUID || throw new KurrentException('event id missing on the wire');
-        $structured = $id->getStructured();
-        if ($structured !== null) {
-            $most = $structured->getMostSignificantBits();
-            $least = $structured->getLeastSignificantBits();
-            $bytes = \pack('N', $most >> 32) . \pack('N', $most) . \pack('N', $least >> 32) . \pack('N', $least);
-
-            return \vsprintf('%s%s-%s-%s-%s-%s%s%s', \str_split(\bin2hex($bytes), 4));
-        }
-        $string = $id->getString();
-        if (\is_string($string)) {
-            return $string;
-        }
-
-        throw new KurrentException('UUID with neither structured (1) nor string (2) form');
+        return StreamsProtocol::parseUuid($id);
     }
 
     /** event UUID string -> shared.UUID{string=2} (the server echoes either form on ack). */

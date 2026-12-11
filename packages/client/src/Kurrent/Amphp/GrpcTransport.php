@@ -227,7 +227,7 @@ final class GrpcTransport
                 $lastOutcome = $error->getMessage();
                 continue; // this seed is not serving gossip — try the next
             } catch (\Throwable $error) {
-                $lastOutcome = \get_class($error) . ': ' . \substr($error->getMessage(), 0, 128);
+                $lastOutcome = \get_class($error) . ': ' . Protobuf::sanitizeServerText($error->getMessage(), 128);
                 continue;
             }
         }
@@ -270,9 +270,7 @@ final class GrpcTransport
     {
         $authorities = [];
         foreach ($this->connection->seeds as ['host' => $host, 'port' => $port]) {
-            $authorities[] = \strpbrk($host, ':') !== false
-                ? '[' . \trim($host, '[]') . ']' . ':' . $port
-                : $host . ':' . $port;
+            $authorities[] = ConnectionDetails::formatAuthority($host, $port);
         }
 
         return $authorities;

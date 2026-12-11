@@ -355,6 +355,7 @@ abstract class KurrentClientContractTestCase extends TestCase
                 continue;
             }
             $types[] = $resolved->eventType;
+            self::assertNull($resolved->retryCount, 'retryCount is null off the persistent path');
             if (\count($types) >= 3) {
                 $sub->stop();
                 break;
@@ -598,12 +599,14 @@ abstract class KurrentClientContractTestCase extends TestCase
 
         $sub = $client->subscribeToPersistent($stream, $group);
         $deliveries = 0;
+        $retryCounts = [];
         foreach ($sub as $resolved) {
             \assert($resolved instanceof \Kurrent\ResolvedEvent);
             if ($resolved->streamName !== $stream) {
                 continue;
             }
             $deliveries++;
+            $retryCounts[] = $resolved->retryCount;
             if ($deliveries === 1) {
                 $sub->nack($resolved, \Kurrent\NackAction::Retry, 'not ready yet');
                 continue;
@@ -614,6 +617,7 @@ abstract class KurrentClientContractTestCase extends TestCase
         }
 
         self::assertSame(2, $deliveries, 'a nacked (Retry) event is redelivered');
+        self::assertSame([0, 1], $retryCounts, 'retryCount: 0 on first delivery, increments per redelivery (wire-verified)');
         $client->deletePersistentSubscription($stream, $group);
     }
 

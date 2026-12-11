@@ -80,6 +80,18 @@ final class LegacyRedirectTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
+        // the same message on a DIFFERENT status (5) must not map either —
+        // the gate is status AND message
+        $response = $this->fakeResponse(['grpc-status' => '13', 'grpc-message' => 'Consumer too slow']);
+        try {
+            $method->invoke($transport, $response, 'probe');
+            self::fail('INTERNAL + message must fail typed');
+        } catch (\Kurrent\Exception\ConsumerTooSlowException) {
+            self::fail('status 13 must not map to ConsumerTooSlowException');
+        } catch (\Kurrent\Exception\KurrentException $exception) {
+            self::assertStringContainsString('grpc-status=13', $exception->getMessage());
+        }
+
         // a different ABORTED falls through to the catch-all, never misclassified
         $response = $this->fakeResponse(['grpc-status' => '6', 'grpc-message' => 'something else aborted']);
         try {

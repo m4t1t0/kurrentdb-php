@@ -62,7 +62,7 @@ final class ConnectionDetails
         return $this->tls;
     }
 
-    private static function formatAuthority(string $host, int $port): string
+    public static function formatAuthority(string $host, int $port): string
     {
         return \strpbrk($host, ':') !== false
             ? '[' . \trim($host, '[]') . ']' . ':' . $port
@@ -123,9 +123,7 @@ final class ConnectionDetails
     /** Authority for http:// URLs (re-brackets IPv6 literals). */
     public function httpAuthority(): string
     {
-        return \strpbrk($this->host, ':') !== false
-            ? '[' . \trim($this->host, '[]') . ']' . ':' . $this->port
-            : $this->host . ':' . $this->port;
+        return self::formatAuthority($this->host, $this->port);
     }
 
     public static function parse(#[\SensitiveParameter] string $uri): self
