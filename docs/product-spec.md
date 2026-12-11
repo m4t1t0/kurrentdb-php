@@ -143,7 +143,9 @@ and `<gh-handle>/kurrentdb-client`, built around the
 - **v1.0 (definition of done)**: core API parity with the Python
   `kurrentdbclient` — append with expected state, single-stream + `$all`
   reads, both subscription types, typed exceptions — plus documentation and
-  a runnable Docker quickstart. The blocking facade is the shipped shape
+  a runnable Docker quickstart
+  (`examples/quickstart.php`, `make quickstart` — append → read → live
+  subscription → close). The blocking facade is the shipped shape
   itself: every frozen method is a synchronous, blocking call (one Revolt
   suspension per exchange), and ADR-0011 adds the lifecycle that goes with
   it — `close()` stops all live subscriptions then the transport, and each

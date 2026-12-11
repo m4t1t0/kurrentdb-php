@@ -74,8 +74,20 @@ repo as a Composer path repository:
 }
 ```
 
-A more end-user-friendly quickstart (git clone → docker compose → append /
-read demo) is part of the v1.0 definition of done.
+### Quickstart demo
+
+A runnable end-to-end demo (append with expected state → read back → live
+catch-up subscription → the `close()` lifecycle) lives in
+[`examples/quickstart.php`](examples/quickstart.php):
+
+```sh
+git clone <this repo> && cd kurrentdb-php
+docker compose up -d
+docker compose exec php php examples/quickstart.php   # or: make quickstart
+```
+
+KURRENTDB_URI overrides the target server (default: the compose
+`kurrentdb` host, insecure mode).
 
 ## Documentation map
 

@@ -25,6 +25,7 @@ help:
 	@echo "  🧽 make wipe      delete every stream, keep the stack running"
 	@echo "  🔒 make lock      refresh composer.lock content-hash after composer.json edits"
 	@echo "  ✅ make validate  validate composer.json"
+	@echo "  🚀 make quickstart  run the append/read/subscribe/close demo (examples/)
 	@echo "──────────────────────────────────────────────────────────"
 
 up:
@@ -35,6 +36,10 @@ install:
 
 test:
 	docker compose exec -T php vendor/bin/phpunit
+
+## quickstart: run the v1.0 DoD demo (append / read / subscribe / close)
+quickstart:
+	docker compose exec -T php php examples/quickstart.php
 
 down:
 	docker compose down
