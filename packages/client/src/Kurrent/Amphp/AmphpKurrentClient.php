@@ -57,9 +57,56 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 {
     private GrpcTransport $transport;
 
+    /**
+     * Live subscriptions created by THIS client (ADR-0011), keyed by handle
+     * so the registry never pins a subscription the caller dropped —
+     * abandoned pumps still get stopped by close(), which is exactly the
+     * deterministic-shutdown point.
+     */
+    private \WeakMap $liveSubscriptions;
+
     public function __construct(#[\SensitiveParameter] string $uri)
     {
         $this->transport = new GrpcTransport(ConnectionDetails::parse($uri));
+        $this->liveSubscriptions = new \WeakMap();
+    }
+
+    /**
+     * Terminal, idempotent shutdown (ADR-0011): stops every live
+     * subscription this client created (each marks ClientStopped,
+     * ADR-0009), then closes the transport. NOT callable from inside a
+     * subscription's consumption loop on the same fiber — from inside a
+     * loop use the subscription's own stop(); a delayed fiber/task may
+     * close while other fibers consume.
+     */
+    public function close(): void
+    {
+        if ($this->transport->isClosed()) {
+            return; // idempotent
+        }
+        // WeakMap iteration yields the VALUES; the handles are the KEYS
+        foreach ($this->liveSubscriptions as $handle => $sentinel) {
+            \assert($handle instanceof SubscriptionLifecycle);
+            $handle->stop();
+        }
+        $this->liveSubscriptions = new \WeakMap();
+        $this->transport->close();
+    }
+
+    /** True once {@see close()} ran (Python `is_closed` parity). */
+    public function isClosed(): bool
+    {
+        return $this->transport->isClosed();
+    }
+
+    /**
+     * The per-client `connection-name` (ADR-0011): one fresh UUIDv4 for
+     * this client's lifetime, sent as a header on every call (Python
+     * `ConnectionName` parity — server-side profiling).
+     */
+    public function connectionName(): string
+    {
+        return $this->transport->connectionName();
     }
 
     public function append(string $stream, iterable $events, int|ExpectedStreamState $expected, ?CallOptions $options = null): int
@@ -485,7 +532,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     }
 
     public function subscribeToPersistentToAll(string $group, ?CallOptions $options = null): PersistentSubscription
-    {
+    {        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
         return $this->buildPersistentSubscription(
             Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readAllReq($group)),
             'read persistent `$all` subscription',
@@ -598,7 +645,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     }
 
     public function subscribeToPersistent(string $stream, string $group, ?CallOptions $options = null): PersistentSubscription
-    {
+    {        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
         return $this->buildPersistentSubscription(
             Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readReq($stream, $group)), // every request frame carries the 5-byte prefix
             'read persistent subscription',
@@ -617,6 +664,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         $token = $cancellation->getCancellation();
         $outbound = new AckOutbound($readReqFrame);
         $subscription = new AmphpPersistentSubscription($cancellation);
+        $this->liveSubscriptions[$subscription] = true; // ADR-0011 registry
 
         $pump = function () use ($readContext, $options, $subscription, $token, $cancellation, $outbound): \Generator {
             $response = null;
@@ -687,7 +735,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
 
     public function subscribeToStream(string $stream, ?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
-    {
+    {        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
         $subscribeOptions ??= SubscribeOptions::stream();
         // axis guard: subscribeToStream ignores allPosition BY DESIGN, so an
         // options object built for `subscribeToAll` silently replaying the
@@ -716,7 +764,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     }
 
     public function subscribeToAll(?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
-    {
+    {        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
         $subscribeOptions ??= SubscribeOptions::all();
         // axis guard: subscribeToAll ignores streamRevision BY DESIGN — a
         // stream-subscription options object here would replay the ENTIRE log
@@ -789,6 +837,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         $cancellation = new DeferredCancellation();
         $token = $cancellation->getCancellation();
         $subscription = new AmphpCatchupSubscription($cancellation);
+        $this->liveSubscriptions[$subscription] = true; // ADR-0011 registry
 
         $pump = function () use ($requestFactory, $filter, $options, $subscription, $token, $cancellation, $clientSideBelt, $allAxis): \Generator {
             // fell-behind resume state: null = the initial anchor; after a

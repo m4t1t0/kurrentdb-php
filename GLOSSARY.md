@@ -60,6 +60,20 @@ _Avoid_: "marker event" (it is not an event)
 A sentinel carrying the subscription's resume position (`commit_position`/`prepare_position`) on filtered `$all` subscriptions. Sentinels stay transport-internal (never yielded); a fell-behind re-anchors the read at the last checkpoint and replays the skipped range.
 _Avoid_: "latest position" without the inclusive/exclusive qualifier (anchors are INCLUSIVE)
 
+**Client lifecycle** (ADR-0011):
+`close()` on the concrete amphp client — terminal and idempotent: stops
+every live subscription (each marks ClientStopped) via a WeakMap registry,
+then the transport; every later call refuses with 'the client is closed'.
+NOT callable from inside a subscription loop on the same fiber — use the
+subscription's own `stop()` there.
+_Avoid_: promising `close()` on the frozen interface (concrete-class
+surface until a second implementation justifies a `Closable` capability)
+
+**Connection name** (ADR-0011):
+One fresh UUIDv4 per client (`connectionName()`), sent as the
+`connection-name` header on EVERY call — Python `ConnectionName` parity
+(server-side profiling); constant for the client's lifetime, never per-call.
+
 **End state**:
 Why a subscription iterator ended — `SubscriptionLifecycle.endState()`
 (ClientStopped / ServerEnded / Failed, null while running, first-wins).

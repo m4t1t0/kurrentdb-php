@@ -134,18 +134,21 @@ and `<gh-handle>/kurrentdb-client`, built around the
   the pre-SETTINGS handshake is not watchable) and
   `SubscriptionLifecycle.endState()` (post-mortem: why an iterator ended —
   ClientStopped / ServerEnded / Failed).
-- **Explicitly deferred (recorded 2026-12-10 review)**: programmatic
-  connection-options constructor (URI-only today); stream-metadata
-  capability interface (never landed; the v1.0 DoD below omits it
-  deliberately until scoped); client `close()` + `connection-name`
-  metadata parity; automatic re-resolution on leader changes (the typed
-  `NotLeaderException` redirect stays the caller's tool).
+- **Explicitly deferred (recorded 2026-12-10 review; close()/connection-name
+  lifted by ADR-0011)**: programmatic connection-options constructor
+  (URI-only today); stream-metadata capability interface (never landed; the
+  v1.0 DoD below omits it deliberately until scoped); automatic
+  re-resolution on leader changes (the typed `NotLeaderException` redirect
+  stays the caller's tool).
 - **v1.0 (definition of done)**: core API parity with the Python
   `kurrentdbclient` — append with expected state, single-stream + `$all`
-  reads, both subscription types, typed exceptions, blocking facade — plus
-  documentation and a runnable Docker quickstart. The blocking facade is a
-  package-level add around the same frozen methods; nothing on the frozen
-  contract changes shape for it.
+  reads, both subscription types, typed exceptions — plus documentation and
+  a runnable Docker quickstart. The blocking facade is the shipped shape
+  itself: every frozen method is a synchronous, blocking call (one Revolt
+  suspension per exchange), and ADR-0011 adds the lifecycle that goes with
+  it — `close()` stops all live subscriptions then the transport, and each
+  client sends a per-client-constant `connection-name` UUIDv4 header.
+  Nothing on the frozen contract changes shape for it.
 - **Explicitly out of scope for v1.0**: projection management, user
   management, operations APIs.
 - Adapters (EventSauce / Ecotone): started only after the client API has

@@ -13,6 +13,7 @@ use Amp\Http\Client\Request;
 use Amp\Http\Client\StreamedContent;
 use Amp\Http\Client\TimeoutException;
 use Kurrent\CallOptions;
+use Kurrent\EventData;
 use Kurrent\Exception\AccessDeniedException;
 use Kurrent\Exception\DeadlineExceededException;
 use Kurrent\Exception\KurrentException;
@@ -39,9 +40,35 @@ final class GrpcTransport
     private null|string $authority = null; // resolved by gossip discovery; null = the connection string's first seed
     private bool $discovering = false; // re-entrancy guard: discovery probes grpcAt, which would ensureServerReady() -> discover() -> ...
     private null|\Amp\Future $discoveryDone = null; // concurrent coroutines await the in-flight discovery instead of racing it
+    private bool $closed = false; // ADR-0011: close() is terminal and idempotent — every grpcAt() throws once closed
+    private readonly string $connectionName; // ADR-0011: one fresh UUIDv4 per client, sent as `connection-name` on EVERY call (Python parity)
 
     public function __construct(private readonly ConnectionDetails $connection)
     {
+        $this->connectionName = EventData::newId();
+    }
+
+    /** The per-client `connection-name` (server profiling parity; constant for this transport's lifetime). */
+    public function connectionName(): string
+    {
+        return $this->connectionName;
+    }
+
+    /**
+     * Terminal, idempotent shutdown (ADR-0011): the client refuses every
+     * further exchange. Dropping the shared HttpClient releases the pool's
+     * connections; subscriptions were stopped by the caller-side close()
+     * BEFORE this runs (their pumps still need the transport).
+     */
+    public function close(): void
+    {
+        $this->closed = true;
+        $this->client = null;
+    }
+
+    public function isClosed(): bool
+    {
+        return $this->closed;
     }
 
     /**
@@ -89,6 +116,14 @@ final class GrpcTransport
      */
     private function grpcAt(null|string $authorityOverride, string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
     {
+        // ADR-0011: one guard covers every SHARED-POOL exchange (unary,
+        // streaming, discovery probes). Subscription exchanges carry their
+        // own expendable $client and are terminated by their stop()
+        // cancellation instead — client close() stops the handles first,
+        // so a straggler pump call here just meets its cancellation.
+        if ($this->closed && $client === null) {
+            throw new KurrentException('the client is closed');
+        }
         $timeoutMs = $options?->timeoutMs ?? 30_000;
         // readiness FIRST — discovery binds the authority, and the Request
         // below must carry the BOUND node, not the pre-discovery seed
@@ -105,6 +140,7 @@ final class GrpcTransport
             $request->setHeader('grpc-timeout', ($timeoutMs * 1000) . 'u'); // a live subscription must not carry a server-side deadline
         }
         $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.6');
+        $request->setHeader('connection-name', $this->connectionName); // ADR-0011: per-client UUIDv4, every call
         // v0.3 auth: `authorization: Basic <base64(user:pass)>` from the URI's
         // userinfo (ConnectionDetails guards the secret; null = anonymous) —
         // gated per authority (ADR-0010): a gossip-discovered endpoint gets

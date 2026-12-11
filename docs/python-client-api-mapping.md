@@ -74,7 +74,7 @@ public function close(): void;
 // {Leader, Follower, Random, ReadOnlyReplica} and DefaultDeadline (writes only)
 ```
 
-PHP divergences: no per-call `CallCredentials` (auth = `authorization: Basic …` header at transport build); no `GRPC_DNS_RESOLVER` knob; no `max_receive_message_length` equivalent; `connection-name` header still sent per call.
+PHP divergences: no per-call `CallCredentials` (auth = `authorization: Basic …` header at transport build); no `GRPC_DNS_RESOLVER` knob; no `max_receive_message_length` equivalent. `connection-name` header: SHIPPED (ADR-0011) — a per-client-constant UUIDv4 on every call (`AmphpKurrentClient::connectionName()`).
 
 ---
 
@@ -341,9 +341,9 @@ gRPC code / rich-detail → exception (from `handle_rpc_error`):
 - **retrygrpc**: retry once on `GrpcError` (gossip reads only) — reference quirk, don't copy.
 - **Reconnect idempotent** + probe call; PHP/amphp reconnect mechanics will differ (no goroutine lazy channel) — the interface must not promise auto-reconnect.
 - **timeout**: per-call float seconds; write methods pre-fill from `DefaultDeadline`; lifetime of a lazy stream ignores `timeout` after first response. `AppendDeadlineExceededError` ≠ `GrpcDeadlineExceededError`.
-- **connection-name** metadata on every call (server profiling parity).
+- **connection-name** metadata on every call (server profiling parity) — SHIPPED (ADR-0011): per-client fresh UUIDv4, constant for the client's lifetime.
 - **Subscription confirmation**: first `ReadResp` must confirm ⇒ surface `$subscription->id(): string`.
-- **close()**: stops all iterators + closes channel ⇒ PHP needs explicit `close()`; subscriptions own `stop()`.
+- **close()**: stops all iterators + closes channel ⇒ SHIPPED (ADR-0011): `AmphpKurrentClient::close()` stops every live subscription (each marks ClientStopped, ADR-0009) via a WeakMap registry, then closes the transport; subscriptions own `stop()`; idempotent; `isClosed()` parity with Python's `is_closed`.
 
 ---
 
