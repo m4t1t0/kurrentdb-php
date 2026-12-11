@@ -53,8 +53,12 @@ final class ConnectionDetails
      */
     public function shouldSendCredentialsTo(string $authority): bool
     {
+        // case-insensitive: gossip may re-advertise a seed in different case
+        // or bracket style; a literal match would silently drop the
+        // credential on a legitimate seed (review-noted edge)
+        $needle = \strtolower($authority);
         foreach ($this->seeds as $seed) {
-            if (self::formatAuthority($seed['host'], $seed['port']) === $authority) {
+            if (\strtolower(self::formatAuthority($seed['host'], $seed['port'])) === $needle) {
                 return true;
             }
         }

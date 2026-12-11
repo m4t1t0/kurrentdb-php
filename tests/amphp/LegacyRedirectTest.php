@@ -80,7 +80,7 @@ final class LegacyRedirectTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
-        // the same message on a DIFFERENT status (5) must not map either —
+        // the same message on a DIFFERENT status (INTERNAL, 13) must not map —
         // the gate is status AND message
         $response = $this->fakeResponse(['grpc-status' => '13', 'grpc-message' => 'Consumer too slow']);
         try {

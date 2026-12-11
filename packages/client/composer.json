@@ -7,7 +7,7 @@
         "php": "^8.4 || ^8.5",
         "amphp/http-client": "^5.0",
         "google/protobuf": "^4.33",
-        "m4t1t0/kurrentdb-contracts": "^1.0"
+        "m4t1t0/kurrentdb-contracts": "^1.4"
     },
     "autoload": {
         "psr-4": {

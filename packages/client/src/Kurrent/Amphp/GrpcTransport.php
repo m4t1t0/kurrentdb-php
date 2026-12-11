@@ -104,7 +104,7 @@ final class GrpcTransport
         if (!$streaming) {
             $request->setHeader('grpc-timeout', ($timeoutMs * 1000) . 'u'); // a live subscription must not carry a server-side deadline
         }
-        $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.5');
+        $request->setHeader('user-agent', 'kurrentdb-amphp-client/0.6');
         // v0.3 auth: `authorization: Basic <base64(user:pass)>` from the URI's
         // userinfo (ConnectionDetails guards the secret; null = anonymous) —
         // gated per authority (ADR-0010): a gossip-discovered endpoint gets
@@ -141,7 +141,7 @@ final class GrpcTransport
         } catch (TimeoutException $error) {
             throw new DeadlineExceededException($error->getMessage(), previous: $error);
         } catch (\Amp\Http\Client\HttpException $error) {
-            throw new ServiceUnavailableException($error->getMessage(), previous: $error);
+            throw new ServiceUnavailableException(Protobuf::sanitizeServerText($error->getMessage()), previous: $error);
         }
     }
 
@@ -224,7 +224,7 @@ final class GrpcTransport
                 }
                 $this->assertCompleted($response, 'cluster gossip');
             } catch (KurrentException $error) {
-                $lastOutcome = $error->getMessage();
+                $lastOutcome = Protobuf::sanitizeServerText($error->getMessage());
                 continue; // this seed is not serving gossip — try the next
             } catch (\Throwable $error) {
                 $lastOutcome = \get_class($error) . ': ' . Protobuf::sanitizeServerText($error->getMessage(), 128);

@@ -322,7 +322,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             } catch (TimeoutException $error) {
                 throw new DeadlineExceededException($error->getMessage(), previous: $error);
             } catch (\Amp\Http\Client\HttpException $error) {
-                throw new ServiceUnavailableException($error->getMessage(), previous: $error);
+                throw new ServiceUnavailableException(Protobuf::sanitizeServerText($error->getMessage()), previous: $error);
             }
             $this->transport->assertCompleted($response, 'read');
         } finally {
@@ -665,7 +665,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                 throw new DeadlineExceededException($error->getMessage(), previous: $error);
             } catch (\Amp\Http\Client\HttpException $error) {
                 $subscription->markEnded(SubscriptionEndState::Failed);
-                throw new ServiceUnavailableException($error->getMessage(), previous: $error);
+                throw new ServiceUnavailableException(Protobuf::sanitizeServerText($error->getMessage()), previous: $error);
             } finally {
                 if ($response !== null) {
                     $response->getBody()->close();
@@ -901,7 +901,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                     throw new DeadlineExceededException($error->getMessage(), previous: $error);
                 } catch (\Amp\Http\Client\HttpException $error) {
                     $subscription->markEnded(SubscriptionEndState::Failed);
-                    throw new ServiceUnavailableException($error->getMessage(), previous: $error);
+                    throw new ServiceUnavailableException(Protobuf::sanitizeServerText($error->getMessage()), previous: $error);
                 } finally {
                     if ($response !== null) {
                         $response->getBody()->close();
