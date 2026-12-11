@@ -195,7 +195,7 @@ final class PersistentSubscriptionsProtocol
         }
 
         return [
-            'event_id' => self::parseUuid($recorded->getId()),
+            'event_id' => StreamsProtocol::parseUuid($recorded->getId()),
             'event_type' => $metadata['type'] ?? null,
             'content_type' => $metadata['content-type'] ?? null,
             'created_ticks' => $metadata['created'] ?? null,
@@ -207,12 +207,6 @@ final class PersistentSubscriptionsProtocol
             'custom_metadata' => $recorded->getCustomMetadata() ?: null,
             'metadata' => $metadata === [] ? null : $metadata,
         ];
-    }
-
-    /** shared.UUID oneof: structured=1 | string=2 — the streams parser is the ONE implementation (same generated UUID type). */
-    private static function parseUuid(mixed $id): string
-    {
-        return StreamsProtocol::parseUuid($id);
     }
 
     /** event UUID string -> shared.UUID{string=2} (the server echoes either form on ack). */

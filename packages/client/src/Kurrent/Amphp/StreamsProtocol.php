@@ -402,10 +402,12 @@ final class StreamsProtocol
     }
 
     /** shared.UUID oneof: structured=1 (Structured{most=1,least=2}) | string=2. */
-    public static function parseUuid(mixed $id): string
+    public static function parseUuid(?UUID $id): string
     {
-        // a null/malformed id is a broken frame, not a TypeError (typed contract)
-        $id instanceof UUID || throw new KurrentException('event id missing on the wire');
+        // a null id is a broken frame, not a TypeError (typed contract) —
+        // ?UUID keeps the parameter typed while the missing-field shape stays
+        // expressible on the wire
+        $id !== null || throw new KurrentException('event id missing on the wire');
         $structured = $id->getStructured();
         if ($structured !== null) {
             $most = $structured->getMostSignificantBits();

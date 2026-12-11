@@ -755,24 +755,24 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      * Both values null = no anchor: the caller keeps its previous resume
      * anchor (initially the subscription's original anchor).
      *
-     * @return array{0: null|int, 1: null|array{0:int,1:int}}
+     * @return FellBehindResume|null null = keep the previous resume anchor
      */
-    private static function fellBehindResume(array $parsed, ?int $lastStreamRevision, ?Position $lastPosition, bool $allAxis): array
+    private static function fellBehindResume(array $parsed, ?int $lastStreamRevision, ?Position $lastPosition, bool $allAxis): null|FellBehindResume
     {
         if (!$allAxis && isset($parsed['stream_revision'])) {
-            return [(int) $parsed['stream_revision'], null];
+            return new FellBehindResume((int) $parsed['stream_revision'], null);
         }
         if ($allAxis && isset($parsed['position'])) {
-            return [null, [(int) $parsed['position']['commit'], (int) $parsed['position']['prepare']]];
+            return new FellBehindResume(null, new Position((int) $parsed['position']['commit'], (int) $parsed['position']['prepare']));
         }
         if ($allAxis && $lastPosition !== null) {
-            return [null, [$lastPosition->commitPosition, $lastPosition->preparePosition]];
+            return new FellBehindResume(null, $lastPosition);
         }
         if (!$allAxis && $lastStreamRevision !== null) {
-            return [$lastStreamRevision, null];
+            return new FellBehindResume($lastStreamRevision, null);
         }
 
-        return [null, null];
+        return null;
     }
 
     /**
@@ -790,14 +790,13 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         $token = $cancellation->getCancellation();
         $subscription = new AmphpCatchupSubscription($cancellation);
 
-        $pump = function () use ($requestFactory, $filter, $options, $subscription, $token, $cancellation, $clientSideBelt): \Generator {
+        $pump = function () use ($requestFactory, $filter, $options, $subscription, $token, $cancellation, $clientSideBelt, $allAxis): \Generator {
             // fell-behind resume state: null = the initial anchor; after a
             // fell-behind the read RE-ANCHORS at the checkpoint (sentinel-
             // carried, or the last delivered event). The re-anchor budget
             // bounds a hostile server that keeps a subscription falling
             // behind (an unbounded re-request loop would be a client DoS).
-            $resumeStream = null;
-            $resumeAll = null;
+            $resume = null; // null = the subscription's original anchor
             $reanchors = 0;
             $lastStreamRevision = null;
             $lastPosition = null;
@@ -807,9 +806,9 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                 try {
                     // per-axis resume: the $all factory takes [commit, prepare],
                     // the stream factory takes a revision (null = original anchor)
-                    $frame = Protobuf::grpcFrame($resumeAll === null
-                        ? $requestFactory($resumeStream)
-                        : $requestFactory($resumeAll));
+                    $frame = Protobuf::grpcFrame($allAxis
+                        ? $requestFactory($resume?->allPositionPair())
+                        : $requestFactory($resume?->streamRevision));
                     $response = $this->transport->grpc(self::path('Streams', 'Read'), [$frame], $options, $token, streaming: true);
                     foreach (Protobuf::grpcFrames($this->transport->bodyChunks($response, $token)) as $payload) {
                         $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
@@ -851,11 +850,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         // re-anchor budget turns a hostile endless fell-behind
                         // loop into a typed failure instead of a client DoS
                         if (($parsed['type'] ?? null) === 'fell_behind') {
-                            [$newResumeStream, $newResumeAll] = self::fellBehindResume($parsed, $lastStreamRevision, $lastPosition, $allAxis);
-                            if ($newResumeStream !== null || $newResumeAll !== null) {
-                                $resumeStream = $newResumeStream;
-                                $resumeAll = $newResumeAll;
-                            }
+                            $resume = self::fellBehindResume($parsed, $lastStreamRevision, $lastPosition, $allAxis) ?? $resume;
                             // no new anchor: keep the previous resume anchor
                             // (initially the subscription's original anchor)
                             $reanchors >= 10 && throw new KurrentException(

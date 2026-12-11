@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KurrentDbTests\Amphp;
 
 use Kurrent\Amphp\AmphpKurrentClient;
+use Kurrent\Amphp\FellBehindResume;
 use Kurrent\Position;
 use PHPUnit\Framework\TestCase;
 
@@ -13,15 +14,14 @@ use PHPUnit\Framework\TestCase;
  * the resume fallback used to prefer the `$all` position on BOTH axes,
  * feeding an array into the stream factory's `?int` parameter (TypeError).
  * The selection is axis-gated now; sentinel fields are honored only on
- * their own axis.
+ * their own axis. Returns a named {@see FellBehindResume} shape (null =
+ * keep the previous anchor).
  */
 final class FellBehindResumeTest extends TestCase
 {
-    /** @return array{0:null|int,1:null|array{0:int,1:int}} */
-    private function resume(array $parsed, ?int $lastRevision, ?Position $lastPosition, bool $allAxis): array
+    private function resume(array $parsed, ?int $lastRevision, ?Position $lastPosition, bool $allAxis): null|FellBehindResume
     {
         $method = new \ReflectionMethod(AmphpKurrentClient::class, 'fellBehindResume');
-        $method->setAccessible(true);
 
         return $method->invoke(null, $parsed, $lastRevision, $lastPosition, $allAxis);
     }
@@ -30,55 +30,59 @@ final class FellBehindResumeTest extends TestCase
     {
         // the C1 shape: stream pump, last event known, sentinel carries no
         // stream_revision — must resume from the REVISION, never the position
-        [$stream, $all] = $this->resume(['type' => 'fell_behind'], 41, new Position(1000, 990), false);
+        $resume = $this->resume(['type' => 'fell_behind'], 41, new Position(1000, 990), false);
 
-        self::assertSame(41, $stream);
-        self::assertNull($all);
+        self::assertNotNull($resume);
+        self::assertSame(41, $resume->streamRevision);
+        self::assertNull($resume->position);
     }
 
     public function testAllFallbackNeverYieldsAStreamRevision(): void
     {
-        [$stream, $all] = $this->resume(['type' => 'fell_behind'], 41, new Position(1000, 990), true);
+        $resume = $this->resume(['type' => 'fell_behind'], 41, new Position(1000, 990), true);
 
-        self::assertNull($stream);
-        self::assertSame([1000, 990], $all);
+        self::assertNotNull($resume);
+        self::assertNull($resume->streamRevision);
+        self::assertSame(1000, $resume->position?->commitPosition);
+        self::assertSame(990, $resume->position?->preparePosition);
     }
 
     public function testSentinelAnchorsWinOnTheirAxis(): void
     {
-        [$stream, $all] = $this->resume(['type' => 'fell_behind', 'stream_revision' => 42], 41, new Position(1, 1), false);
-        self::assertSame([42, null], [$stream, $all]);
+        $stream = $this->resume(['type' => 'fell_behind', 'stream_revision' => 42], 41, new Position(1, 1), false);
+        self::assertSame(42, $stream?->streamRevision);
 
-        [$stream, $all] = $this->resume(
+        $all = $this->resume(
             ['type' => 'fell_behind', 'position' => ['commit' => 5, 'prepare' => 4]],
             41,
             new Position(1, 1),
             true,
         );
-        self::assertSame([null, [5, 4]], [$stream, $all]);
+        self::assertSame(5, $all?->position?->commitPosition);
+        self::assertSame(4, $all?->position?->preparePosition);
     }
 
     public function testMismatchedSentinelFieldsAreIgnored(): void
     {
         // a stream_revision on the $all axis must not reach the $all factory
-        [$stream, $all] = $this->resume(['type' => 'fell_behind', 'stream_revision' => 42], null, new Position(7, 6), true);
-        self::assertNull($stream);
-        self::assertSame([7, 6], $all);
+        $all = $this->resume(['type' => 'fell_behind', 'stream_revision' => 42], null, new Position(7, 6), true);
+        self::assertNull($all?->streamRevision);
+        self::assertSame(7, $all?->position?->commitPosition);
 
         // a position on the stream axis must not reach the stream factory
-        [$stream, $all] = $this->resume(
+        $stream = $this->resume(
             ['type' => 'fell_behind', 'position' => ['commit' => 5, 'prepare' => 4]],
             9,
             new Position(7, 6),
             false,
         );
-        self::assertSame(9, $stream);
-        self::assertNull($all);
+        self::assertSame(9, $stream?->streamRevision);
+        self::assertNull($stream?->position);
     }
 
-    public function testNoAnchorAnywhereYieldsNullPair(): void
+    public function testNoAnchorAnywhereYieldsNull(): void
     {
-        self::assertSame([null, null], $this->resume(['type' => 'fell_behind'], null, null, false));
-        self::assertSame([null, null], $this->resume(['type' => 'fell_behind'], null, null, true));
+        self::assertNull($this->resume(['type' => 'fell_behind'], null, null, false));
+        self::assertNull($this->resume(['type' => 'fell_behind'], null, null, true));
     }
 }
