@@ -532,7 +532,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     }
 
     public function subscribeToPersistentToAll(string $group, ?CallOptions $options = null): PersistentSubscription
-    {        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
+    {
+        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
         return $this->buildPersistentSubscription(
             Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readAllReq($group)),
             'read persistent `$all` subscription',
@@ -645,7 +646,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     }
 
     public function subscribeToPersistent(string $stream, string $group, ?CallOptions $options = null): PersistentSubscription
-    {        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
+    {
+        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
         return $this->buildPersistentSubscription(
             Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readReq($stream, $group)), // every request frame carries the 5-byte prefix
             'read persistent subscription',
@@ -735,7 +737,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
 
     public function subscribeToStream(string $stream, ?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
-    {        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
+    {
+        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
         $subscribeOptions ??= SubscribeOptions::stream();
         // axis guard: subscribeToStream ignores allPosition BY DESIGN, so an
         // options object built for `subscribeToAll` silently replaying the
@@ -764,7 +767,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     }
 
     public function subscribeToAll(?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
-    {        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
+    {
+        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
         $subscribeOptions ??= SubscribeOptions::all();
         // axis guard: subscribeToAll ignores streamRevision BY DESIGN — a
         // stream-subscription options object here would replay the ENTIRE log
