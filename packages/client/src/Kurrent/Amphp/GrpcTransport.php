@@ -55,10 +55,11 @@ final class GrpcTransport
     }
 
     /**
-     * Terminal, idempotent shutdown (ADR-0011): the client refuses every
-     * further exchange. Dropping the shared HttpClient releases the pool's
-     * connections; subscriptions were stopped by the caller-side close()
-     * BEFORE this runs (their pumps still need the transport).
+     * Terminal, idempotent shutdown (ADR-0011): every further exchange
+     * refuses. Dropping the shared HttpClient releases the pool's
+     * connections. In-flight UNARY calls are not aborted (amphp keeps the
+     * live connection handle) — a half-sent append may still commit and
+     * return normally (ADR-0011 note).
      */
     public function close(): void
     {
@@ -71,6 +72,12 @@ final class GrpcTransport
         return $this->closed;
     }
 
+    /** The ONE closed-transport failure (message single-sourced; ADR-0011). */
+    public function assertOpen(): void
+    {
+        $this->closed && throw new KurrentException('the client is closed');
+    }
+
     /**
      * A FRESH HttpClient per persistent subscription: the subscription's
      * teardown RSTs a stream whose body writer may still be winding down —
@@ -80,6 +87,7 @@ final class GrpcTransport
      */
     public function subscriptionHttpClient(): HttpClient
     {
+        $this->assertOpen(); // ADR-0011: a closed transport mints no new exchanges
         return $this->buildHttpClient(new DefaultConnectionFactory(
             connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
         ));
@@ -116,14 +124,16 @@ final class GrpcTransport
      */
     private function grpcAt(null|string $authorityOverride, string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
     {
-        // ADR-0011: one guard covers every SHARED-POOL exchange (unary,
-        // streaming, discovery probes). Subscription exchanges carry their
-        // own expendable $client and are terminated by their stop()
-        // cancellation instead — client close() stops the handles first,
-        // so a straggler pump call here just meets its cancellation.
-        if ($this->closed && $client === null) {
-            throw new KurrentException('the client is closed');
-        }
+        // ADR-0011 (as amended by the v1.0.0 gate review): closed is
+        // terminal for EVERY exchange — shared-pool unary, streaming,
+        // discovery probes, AND subscription exchanges: the old $client
+        // exemption let a straggler pump re-enter here after close() and
+        // resurrect the dropped client via ensureServerReady
+        // (gate-review-noted). Pump re-entries self-check their
+        // DeferredCancellation FIRST (they hold it — tokens expose no
+        // isCancelled), so an already-stopped pump takes its clean
+        // ClientStopped arm instead of this throw.
+        $this->assertOpen();
         $timeoutMs = $options?->timeoutMs ?? 30_000;
         // readiness FIRST — discovery binds the authority, and the Request
         // below must carry the BOUND node, not the pre-discovery seed

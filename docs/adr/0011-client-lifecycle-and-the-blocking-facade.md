@@ -81,24 +81,34 @@ on the concrete amphp class first, unless we choose to grow contracts.
 
 - **`GrpcTransport::close()` + `isClosed()`**: idempotent; sets a closed
   flag and drops the shared HttpClient reference (the pool's connections
-  are then unreferenced and close). Every `grpcAt()` call throws
-  `KurrentException('the client is closed')` once closed — one guard
-  covers all unary and streaming exchanges, including discovery probes
-  (they run through the same private path).
+  are then unreferenced and close). Closed is terminal for EVERY exchange
+  — shared-pool unary/streaming/discovery AND subscription exchanges —
+  but an already-cancelled caller cancellation WINS: `grpcAt` throws
+  `CancelledException` first, so pump exchanges end through their
+  sanctioned terminator (the token), and the pumps' catch arms convert
+  any closed-surfaced throw into the clean `ClientStopped` iterator end.
+  (The first implementation exempted subscription exchanges
+  carrying their own client; the v1.0.0 gate review showed that lets a
+  straggler pump resurrect the dropped client via `ensureServerReady`.)
+  In-flight unary calls are not aborted — amphp keeps the live
+  connection handle, so a half-sent append may still commit normally.
 - **`connection-name`**: one fresh UUIDv4 per client instance
   (`EventData::newId()`, the same generator as event ids), sent as the
   `connection-name` header on every `grpcAt()` call — per-client
   constant, never per-call, matching Python. Header, not an option: the
   Python reference sends it unconditionally.
-- **`AmphpKurrentClient::close()`**: idempotent; stops every LIVE
-  subscription the client created (a `\WeakMap` registry keyed by the
-  subscription handles — auto-GC when the caller drops a handle, so the
-  registry never pins subscriptions the caller has abandoned; the
-  handles' `stop()` already marks `ClientStopped` end-state, ADR-0009),
-  then closes the transport. Public-method guards on the four subscribe
-  entry points so a post-close `subscribe*()` throws the same
-  'client is closed' failure **at call time**, not lazily on first
-  iteration.
+- **`AmphpKurrentClient::close()`**: idempotent; closes the transport
+  FIRST (this freezes the registry — after this point no subscription
+  can register, because every entry guard refuses), then stops every
+  LIVE subscription the client created (a `\WeakMap` registry keyed by
+  the subscription handles — auto-GC when the caller drops a handle, so
+  the registry never pins subscriptions the caller has abandoned; the
+  handles' `stop()` already marks `ClientStopped` end-state, ADR-0009).
+  `stop()` cancels the pumps' tokens, it does not await them — pumps
+  unwind on their next suspension and end cleanly. Public-method guards
+  on the four subscribe entry points so a post-close `subscribe*()`
+  throws the same 'client is closed' failure **at call time**, not
+  lazily on first iteration.
 - **`isClosed()`** on the client delegates to the transport (Python's
   `is_closed` parity).
 - **Contracts untouched**: `close()` is concrete-class surface until a
@@ -108,9 +118,9 @@ on the concrete amphp class first, unless we choose to grow contracts.
   (blocking) API surface with an explicit `close()` lifecycle" — the
   facade was never a separate artifact.
 
-Documented caller contract (README + docblocks): `close()` is not
-callable from *inside* a subscription's consumption loop on the same
-fiber (the loop blocks the only fiber; the suspension would never
+Documented caller contract (docblocks + README + GLOSSARY): `close()`
+is not callable from *inside* a subscription's consumption loop on the
+same fiber (the loop blocks the only fiber; the suspension would never
 resolve) — from inside a loop use the subscription's own `stop()`;
 `close()` is for the "I'm done with this client" moment, and a delayed
 fiber/task may close while other fibers consume.

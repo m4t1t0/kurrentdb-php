@@ -89,6 +89,21 @@ final class ClientLifecycleTest extends TestCase
         } catch (KurrentException $exception) {
             self::assertSame('the client is closed', $exception->getMessage());
         }
+
+        // the other two entry points carry the same eager guard
+        try {
+            $client->subscribeToAll();
+            self::fail('post-close subscribeToAll must throw at call time');
+        } catch (KurrentException $exception) {
+            self::assertSame('the client is closed', $exception->getMessage());
+        }
+
+        try {
+            $client->subscribeToPersistentToAll('no-such-group');
+            self::fail('post-close subscribeToPersistentToAll must throw at call time');
+        } catch (KurrentException $exception) {
+            self::assertSame('the client is closed', $exception->getMessage());
+        }
     }
 
     public function testCloseStopsPersistentSubscription(): void

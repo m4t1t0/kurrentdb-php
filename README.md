@@ -31,7 +31,7 @@ as the first step, not researching it.
 | Package | Version (Packagist) | Surface | Notes |
 |---|---|---|---|
 | `m4t1t0/kurrentdb-contracts` | **v1.4.0** | frozen: `KurrentClientInterface`, value objects, `ExpectedStreamState`, typed exceptions — plus the post-freeze capability interfaces: catch-up (`CatchupSubscribable`), persistent groups (`PersistentSubscribable`, `PersistentSubscribableToAll`), maintenance (`PersistentSubscriptionsMaintenance`), lifecycle (`SubscriptionLifecycle`) | implementation-free; other transports may implement any subset |
-| `m4t1t0/kurrentdb-client` | **v0.6.1** | the FULL frozen core — append, eager + lazy reads (`$all` incl.), delete, tombstone, version/position probes, server-side `$all` filters, `$>`-link pairing, rich-status typed exceptions — PLUS every capability: catch-up subscriptions with fell-behind resume (`CatchupSubscribable`), persistent groups with explicit ack/nack (stream- and `$all`-based; `PersistentSubscribable`, `PersistentSubscribableToAll`), maintenance (`PersistentSubscriptionsMaintenance`), `authorization: Basic` from the URI, TLS (`Tls`/`TlsVerifyCert`/`TlsCaFile`), gossip cluster discovery with `nodePreference` and the credential gate (ADR-0010), subscription liveness (`CallOptions::inactivityTimeoutSec`) + end-state (`SubscriptionLifecycle`), explicit `close()` lifecycle + per-client `connection-name` (ADR-0011) | validated against a real KurrentDB via the docker-compose harness |
+| `m4t1t0/kurrentdb-client` | **v1.0.0** | the FULL frozen core — append, eager + lazy reads (`$all` incl.), delete, tombstone, version/position probes, server-side `$all` filters, `$>`-link pairing, rich-status typed exceptions — PLUS every capability: catch-up subscriptions with fell-behind resume (`CatchupSubscribable`), persistent groups with explicit ack/nack (stream- and `$all`-based; `PersistentSubscribable`, `PersistentSubscribableToAll`), maintenance (`PersistentSubscriptionsMaintenance`), `authorization: Basic` from the URI, TLS (`Tls`/`TlsVerifyCert`/`TlsCaFile`), gossip cluster discovery with `nodePreference` and the credential gate (ADR-0010), subscription liveness (`CallOptions::inactivityTimeoutSec`) + end-state (`SubscriptionLifecycle`), explicit `close()` lifecycle + per-client `connection-name` (ADR-0011) | validated against a real KurrentDB via the docker-compose harness |
 
 The interface is **frozen** (ADR-0005): later additions are separate
 capability interfaces (subscriptions, stream-metadata management) that any
@@ -81,13 +81,18 @@ catch-up subscription → the `close()` lifecycle) lives in
 [`examples/quickstart.php`](examples/quickstart.php):
 
 ```sh
-git clone <this repo> && cd kurrentdb-php
+git clone <this repo> && cd kurrentdb-php-client
 docker compose up -d
 docker compose exec php php examples/quickstart.php   # or: make quickstart
 ```
 
 KURRENTDB_URI overrides the target server (default: the compose
 `kurrentdb` host, insecure mode).
+
+Lifecycle rule (ADR-0011): `close()` must not be called from *inside* a
+subscription's consumption loop on the same fiber — use the
+subscription's own `stop()` there; `close()` is for the "I'm done with
+this client" moment (or from another fiber, as the demo shows).
 
 ## Documentation map
 

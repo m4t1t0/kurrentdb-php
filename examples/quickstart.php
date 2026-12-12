@@ -19,6 +19,8 @@ declare(strict_types=1);
  * expected state, read back, a live catch-up subscription, and the explicit
  * close() lifecycle (ADR-0011). Every call is BLOCKING — that is the
  * shipped API surface; there is no separate facade to wrap it in.
+ * (Packagist users copying this file: point the require at YOUR
+ * vendor/autoload.php.)
  */
 
 use Kurrent\Amphp\AmphpKurrentClient;
@@ -59,13 +61,16 @@ echo "Appended 1 more against exact revision {$version}\n\n";
 \printf("currentVersion: %d\n", $client->currentVersion($stream));
 foreach ($client->readAll($stream) as $event) {
     \assert($event instanceof ResolvedEvent);
-    \printf("  #%d %s %s\n", $event->revision, $event->eventType, $event->data);
+    \printf("  #%d %s %s\n", $event->revision, $event->eventType, \json_encode($event->data)); // server bytes printed safely (no console spoofing)
 }
 echo "\n";
 
 // ── 3. Subscribe: catch-up replays the history, then waits for LIVE events.
 //    The loop below BLOCKS this fiber, so the two demo fibers (append one
 //    more event at 0.5s; close the client at 2s) run alongside it.
+//    PRODUCTION note: a close-from-a-timer-fiber is a demo trick — in
+//    plain blocking PHP the sanctioned way out of a loop is the
+//    subscription's own stop(); close() belongs outside the loop.
 $live = async(function () use ($client, $stream): void {
     delay(0.5);
     $client->append($stream, [EventData::json('order-delivered', ['orderId' => 42])], ExpectedStreamState::Any);
@@ -75,7 +80,7 @@ $shutdown = async(function () use ($client): void {
     $client->close(); // ADR-0011: stops every live subscription, then the transport
 });
 
-echo "Subscribing (historical replay, then live, ~1.5s)…\n";
+echo "Subscribing (historical replay, then live, ~2s)…\n";
 $subscription = $client->subscribeToStream($stream);
 foreach ($subscription as $event) {
     \assert($event instanceof ResolvedEvent);

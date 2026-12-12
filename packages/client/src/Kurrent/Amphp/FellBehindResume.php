@@ -14,10 +14,20 @@ use Kurrent\Position;
  */
 final readonly class FellBehindResume
 {
+    /**
+     * @throws \InvalidArgumentException when both sides are set (the axis
+     *         would be ambiguous) or neither is (that state is expressed by
+     *         NOT having a FellBehindResume at all — null keeps the previous
+     *         anchor)
+     */
     public function __construct(
         public null|int $streamRevision,
         public null|Position $position,
-    ) {}
+    ) {
+        ($streamRevision === null) !== ($position === null) || throw new \InvalidArgumentException(
+            'FellBehindResume requires exactly one axis anchor (streamRevision XOR position)',
+        );
+    }
 
     /** The `$all` factory's positional anchor ([commit, prepare]) or null. */
     public function allPositionPair(): null|array

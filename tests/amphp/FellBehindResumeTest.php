@@ -85,4 +85,33 @@ final class FellBehindResumeTest extends TestCase
         self::assertNull($this->resume(['type' => 'fell_behind'], null, null, false));
         self::assertNull($this->resume(['type' => 'fell_behind'], null, null, true));
     }
+
+    public function testZeroSentinelsAreHonoredNotHidden(): void
+    {
+        // proto3 omits zero scalars, but the parse uses generated has*() —
+        // present-with-zero reaches the helper and MUST re-anchor (a silent
+        // fallback to last-delivered would re-deliver duplicates)
+        $zero = $this->resume(['type' => 'fell_behind', 'stream_revision' => 0], 41, new Position(1000, 990), false);
+        self::assertNotNull($zero);
+        self::assertSame(0, $zero->streamRevision, 'a sentinel revision of 0 wins over the last-delivered fallback');
+
+        $all = $this->resume(['type' => 'fell_behind', 'position' => ['commit' => 0, 'prepare' => 0]], null, new Position(1000, 990), true);
+        self::assertNotNull($all);
+        self::assertSame(0, $all->position?->commitPosition);
+        self::assertSame(0, $all->position?->preparePosition);
+    }
+
+    public function testBothAxesSetIsUnconstructible(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new FellBehindResume(41, new Position(1, 1)); // ambiguous axis
+    }
+
+    public function testNeitherAxisSetIsUnconstructible(): void
+    {
+        // that state is expressed by NOT having the VO (null = keep the
+        // previous anchor) — the constructor must refuse it too
+        $this->expectException(\InvalidArgumentException::class);
+        new FellBehindResume(null, null);
+    }
 }

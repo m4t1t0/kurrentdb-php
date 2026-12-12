@@ -72,25 +72,37 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     }
 
     /**
-     * Terminal, idempotent shutdown (ADR-0011): stops every live
-     * subscription this client created (each marks ClientStopped,
-     * ADR-0009), then closes the transport. NOT callable from inside a
-     * subscription's consumption loop on the same fiber — from inside a
-     * loop use the subscription's own stop(); a delayed fiber/task may
-     * close while other fibers consume.
+     * Terminal, idempotent shutdown (ADR-0011): closes the transport
+     * FIRST (every further exchange refuses — this also freezes the
+     * registry: no subscription can register after this point), then
+     * stops every live subscription this client created (each marks
+     * ClientStopped, ADR-0009). NOT callable from inside a subscription's
+     * consumption loop on the same fiber — from inside a loop use the
+     * subscription's own stop(); a delayed fiber/task may close while
+     * other fibers consume.
+     *
+     * stop() CANCELS the pumps' tokens, it does not await them: pumps
+     * unwind on their next suspension against the dropped client and end
+     * cleanly (their catch arms convert the closed/cancelled state into
+     * ClientStopped + iterator end). In-flight unary calls may still
+     * complete normally (transport note).
      */
     public function close(): void
     {
         if ($this->transport->isClosed()) {
             return; // idempotent
         }
-        // WeakMap iteration yields the VALUES; the handles are the KEYS
-        foreach ($this->liveSubscriptions as $handle => $sentinel) {
-            \assert($handle instanceof SubscriptionLifecycle);
-            $handle->stop();
+        $this->transport->close(); // freezes the registry (guards reject all new exchanges)
+        // WeakMap iteration yields the VALUES; the handles are the KEYS.
+        // Two passes: iteration can skip entries a concurrent register
+        // added mid-loop, and stop() is idempotent, so pass 2 is free.
+        foreach ([$this->liveSubscriptions, $this->liveSubscriptions] as $pass) {
+            foreach ($pass as $handle => $unused) {
+                \assert($handle instanceof SubscriptionLifecycle);
+                $handle->stop();
+            }
         }
         $this->liveSubscriptions = new \WeakMap();
-        $this->transport->close();
     }
 
     /** True once {@see close()} ran (Python `is_closed` parity). */
@@ -533,7 +545,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
     public function subscribeToPersistentToAll(string $group, ?CallOptions $options = null): PersistentSubscription
     {
-        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
+        $this->transport->assertOpen(); // ADR-0011: fail at call time, not lazily on first iteration
         return $this->buildPersistentSubscription(
             Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readAllReq($group)),
             'read persistent `$all` subscription',
@@ -647,7 +659,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
     public function subscribeToPersistent(string $stream, string $group, ?CallOptions $options = null): PersistentSubscription
     {
-        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
+        $this->transport->assertOpen(); // ADR-0011: fail at call time, not lazily on first iteration
         return $this->buildPersistentSubscription(
             Protobuf::grpcFrame(PersistentSubscriptionsProtocol::readReq($stream, $group)), // every request frame carries the 5-byte prefix
             'read persistent subscription',
@@ -671,6 +683,9 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         $pump = function () use ($readContext, $options, $subscription, $token, $cancellation, $outbound): \Generator {
             $response = null;
             try {
+                // token wins over the closed flag: an already-stopped pump
+                // ends through its sanctioned CancelledException arm below
+                $cancellation->isCancelled() && throw new \Amp\CancelledException();
                 $response = $this->transport->grpc(PersistentSubscriptionsProtocol::path('Read'), [], $options, $token, streaming: true, outbound: $outbound, client: $this->transport->subscriptionHttpClient());
                 foreach (Protobuf::grpcFrames($this->transport->bodyChunks($response, $token)) as $payload) {
                     $parsed = PersistentSubscriptionsProtocol::parseReadResponse($payload);
@@ -716,6 +731,16 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             } catch (\Amp\Http\Client\HttpException $error) {
                 $subscription->markEnded(SubscriptionEndState::Failed);
                 throw new ServiceUnavailableException(Protobuf::sanitizeServerText($error->getMessage()), previous: $error);
+            } catch (\Throwable $error) {
+                // client close() during a pump suspension (straggler
+                // re-entry) surfaces as any of several throws — the
+                // sanctioned outcome is always the clean ClientStopped
+                // iterator end (ADR-0011), never a raw throw at the consumer
+                if ($cancellation->isCancelled() || $this->transport->isClosed()) {
+                    $subscription->markEnded(SubscriptionEndState::ClientStopped);
+                    return;
+                }
+                throw $error;
             } finally {
                 if ($response !== null) {
                     $response->getBody()->close();
@@ -738,7 +763,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
     public function subscribeToStream(string $stream, ?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
     {
-        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
+        $this->transport->assertOpen(); // ADR-0011: fail at call time, not lazily on first iteration
         $subscribeOptions ??= SubscribeOptions::stream();
         // axis guard: subscribeToStream ignores allPosition BY DESIGN, so an
         // options object built for `subscribeToAll` silently replaying the
@@ -768,7 +793,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
 
     public function subscribeToAll(?SubscribeOptions $subscribeOptions = null, ?CallOptions $options = null): CatchupSubscription
     {
-        $this->transport->isClosed() && throw new KurrentException('the client is closed'); // ADR-0011: fail at call time, not lazily on first iteration
+        $this->transport->assertOpen(); // ADR-0011: fail at call time, not lazily on first iteration
         $subscribeOptions ??= SubscribeOptions::all();
         // axis guard: subscribeToAll ignores streamRevision BY DESIGN — a
         // stream-subscription options object here would replay the ENTIRE log
@@ -811,10 +836,13 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      */
     private static function fellBehindResume(array $parsed, ?int $lastStreamRevision, ?Position $lastPosition, bool $allAxis): null|FellBehindResume
     {
-        if (!$allAxis && isset($parsed['stream_revision'])) {
+        // presence, not truthiness: proto3 omits zero scalars, so a LEGIT
+        // anchor of revision 0 / position 0 arrives as present-with-zero —
+        // isset() would hide it and fall back to last-delivered (duplicates)
+        if (!$allAxis && \array_key_exists('stream_revision', $parsed)) {
             return new FellBehindResume((int) $parsed['stream_revision'], null);
         }
-        if ($allAxis && isset($parsed['position'])) {
+        if ($allAxis && \array_key_exists('position', $parsed)) {
             return new FellBehindResume(null, new Position((int) $parsed['position']['commit'], (int) $parsed['position']['prepare']));
         }
         if ($allAxis && $lastPosition !== null) {
@@ -862,7 +890,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                     $frame = Protobuf::grpcFrame($allAxis
                         ? $requestFactory($resume?->allPositionPair())
                         : $requestFactory($resume?->streamRevision));
-                    $response = $this->transport->grpc(self::path('Streams', 'Read'), [$frame], $options, $token, streaming: true);
+                    // token wins over the closed flag: an already-stopped pump
+                // (close() swept it) ends through its CancelledException arm
+                $cancellation->isCancelled() && throw new \Amp\CancelledException();
+                $response = $this->transport->grpc(self::path('Streams', 'Read'), [$frame], $options, $token, streaming: true);
                     foreach (Protobuf::grpcFrames($this->transport->bodyChunks($response, $token)) as $payload) {
                         $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
                         $event = ($parsed['type'] === 'event' && isset($parsed['event']))
@@ -950,6 +981,17 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                 } catch (\Amp\Http\Client\HttpException $error) {
                     $subscription->markEnded(SubscriptionEndState::Failed);
                     throw new ServiceUnavailableException(Protobuf::sanitizeServerText($error->getMessage()), previous: $error);
+                } catch (\Throwable $error) {
+                    // client close() during a pump suspension (re-anchor
+                    // delay, straggler re-entry) surfaces as any of several
+                    // throws — the sanctioned outcome is always the clean
+                    // ClientStopped iterator end (ADR-0011), never a raw
+                    // throw at the consumer
+                    if ($cancellation->isCancelled() || $this->transport->isClosed()) {
+                        $subscription->markEnded(SubscriptionEndState::ClientStopped);
+                        return;
+                    }
+                    throw $error;
                 } finally {
                     if ($response !== null) {
                         $response->getBody()->close();
