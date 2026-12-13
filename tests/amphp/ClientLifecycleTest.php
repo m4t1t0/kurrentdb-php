@@ -136,7 +136,7 @@ final class ClientLifecycleTest extends TestCase
     {
         $client = new AmphpKurrentClient(self::URI);
         $client->close();
-        $client->close(); // no-op, no error
+        $client->close();
         self::assertTrue($client->isClosed());
     }
 }

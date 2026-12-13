@@ -90,7 +90,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     public function close(): void
     {
         if ($this->transport->isClosed()) {
-            return; // idempotent
+            return;
         }
         $this->transport->close(); // freezes the registry (guards reject all new exchanges)
         // WeakMap iteration yields the VALUES; the handles are the KEYS.

@@ -91,7 +91,7 @@ final class RichStatusDecoder
         $stream = Protobuf::sanitizeServerText((string) (Protobuf::field($fields, 1) ?? ''), 128); // server bytes, log-spoofing surface (same cap as the trailer path)
 
         return new WrongExpectedVersionException(
-            currentRevision: $actual, // already mapped (int | sentinel string | null)
+            currentRevision: $actual,
             expectedRevision: $expected,
             message: \sprintf('%s (the stream "%s" changed: expected %s, actual %s)', $context, $stream, \var_export($expected, true), \var_export($actual, true)),
         );
