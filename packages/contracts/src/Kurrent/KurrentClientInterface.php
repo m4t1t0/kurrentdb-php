@@ -73,7 +73,7 @@ interface KurrentClientInterface
      *        null revision = start of stream (forwards) / stream end
      *        (backwards — `readAll()` documents the full anchor rules)
      * @param CallOptions|null $options per-call knobs (timeout, liveness deadline)
-     * @return \Generator<int, ResolvedEvent, void, null>
+     * @return \Generator<int, ResolvedEvent, mixed, void>
      * @throws Exception\KurrentException
      */
     public function reader(string $stream, ?ReadOptions $readOptions = null, ?CallOptions $options = null): \Generator;
@@ -86,7 +86,7 @@ interface KurrentClientInterface
      * @param ReadOptions|null $readOptions `ReadOptions::all($position, ...)`:
      *        null position = start of the log (forwards) / log end (backwards)
      * @param CallOptions|null $options per-call knobs (timeout, liveness deadline)
-     * @return \Generator<int, ResolvedEvent, void, null>
+     * @return \Generator<int, ResolvedEvent, mixed, void>
      */
     public function readAllEvents(?ReadOptions $readOptions = null, ?CallOptions $options = null): \Generator;
 

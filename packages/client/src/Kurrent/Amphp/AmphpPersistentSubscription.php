@@ -73,12 +73,12 @@ final class AmphpPersistentSubscription implements PersistentSubscription, Subsc
 
     public function ack(ResolvedEvent $event): void
     {
-        $this->outbound->push(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::ackReq($this->correlationId(), $this->deliveryId($event))));
+        ($this->outbound ?? throw new \LogicException('outbound stream not attached (setPump never ran)'))->push(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::ackReq($this->correlationId(), $this->deliveryId($event))));
     }
 
     public function nack(ResolvedEvent $event, NackAction $action, string $reason = ''): void
     {
-        $this->outbound->push(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::nackReq($this->correlationId(), $this->deliveryId($event), $action, $reason)));
+        ($this->outbound ?? throw new \LogicException('outbound stream not attached (setPump never ran)'))->push(Protobuf::grpcFrame(PersistentSubscriptionsProtocol::nackReq($this->correlationId(), $this->deliveryId($event), $action, $reason)));
     }
 
     /**
@@ -97,7 +97,7 @@ final class AmphpPersistentSubscription implements PersistentSubscription, Subsc
         // the exchange cleanly — cancelling the token first would abort the
         // write mid-stream and poison the pooled connection
         $this->endState ??= SubscriptionEndState::ClientStopped;
-        $this->outbound->close();
+        ($this->outbound ?? throw new \LogicException('outbound stream not attached (setPump never ran)'))->close();
         $this->cancellation->cancel();
     }
 

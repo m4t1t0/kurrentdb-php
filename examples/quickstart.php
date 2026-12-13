@@ -55,10 +55,11 @@ $version = $client->currentVersion($stream);
 $client->append($stream, [
     EventData::json('order-shipped', ['orderId' => 42, 'carrier' => 'post']),
 ], $version); // an int = "expected exact revision" (revisions are 0-indexed)
-echo "Appended 1 more against exact revision {$version}\n\n";
+echo 'Appended 1 more against exact revision ', $version instanceof ExpectedStreamState ? $version->name : $version, "\n\n";
 
 // ── 2. Read back: the latest version, then the whole stream oldest→newest
-\printf("currentVersion: %d\n", $client->currentVersion($stream));
+$current = $client->currentVersion($stream);
+\printf("currentVersion: %s\n", $current instanceof ExpectedStreamState ? $current->name : $current);
 foreach ($client->readAll($stream) as $event) {
     \printf("  #%d %s %s\n", $event->revision, $event->eventType, \json_encode($event->data)); // server bytes printed safely (no console spoofing)
 }

@@ -119,7 +119,7 @@ final class GrpcTransport
      * deliberately ignored and `$cancellation` (stop()) is the terminator.
      */
     /** @param list<string> $frames */
-    public function grpc(string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
+    public function grpc(string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): \Amp\Http\Client\Response
     {
         return $this->grpcAt(null, $path, $frames, $options, $cancellation, $requiresLeader, $streaming, $outbound, $client);
     }
@@ -132,7 +132,7 @@ final class GrpcTransport
      * discovery binds it, and reading it beforehand would race the binding.
      */
     /** @param list<string> $frames */
-    private function grpcAt(null|string $authorityOverride, string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
+    private function grpcAt(null|string $authorityOverride, string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): \Amp\Http\Client\Response
     {
         // ADR-0011 (as amended by the v1.0.0 gate review): closed is
         // terminal for EVERY exchange — shared-pool unary, streaming,
@@ -430,6 +430,7 @@ final class GrpcTransport
     }
 
 
+    /** @param \Amp\Http\Client\Response $response */
     public function bodyChunks(object $response, ?\Amp\Cancellation $cancellation = null): \Generator
     {
         $body = $response->getBody();
@@ -440,6 +441,7 @@ final class GrpcTransport
 
 
     /** Drain a unary response body, close it, and verify the trailers. */
+    /** @param \Amp\Http\Client\Response $response */
     public function discardBody(object $response, string $context): void
     {
         try {
@@ -454,6 +456,7 @@ final class GrpcTransport
     }
 
 
+    /** @param \Amp\Http\Client\Response $response */
     public function firstFrame(object $response, string $context): string
     {
         $frame = null;
@@ -487,6 +490,7 @@ final class GrpcTransport
      * rich-status detail decode for tombstone/maximum-subscriptions etc. is
      * the later phase-2 addition — and *no* message string-sniffing).
      */
+    /** @param \Amp\Http\Client\Response $response */
     public function assertCompleted(object $response, string $context): void
     {
         // gRPC metadata may arrive in the response HEADERS *or* the trailers —

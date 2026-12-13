@@ -1,5 +1,8 @@
 parameters:
-    level: 6
+    # level max (= 10): the strictest tier — mixed must be handled explicitly,
+    # generated-stub type unions included. The Generated proto stubs stay
+    # excluded (same carve-out as lint); everything first-party is clean.
+    level: max
     paths:
         - packages/contracts/src
         - packages/client/src

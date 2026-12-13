@@ -22,7 +22,7 @@ final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableS
     /** @var list<string> */
     private array $buffer = [];
 
-    /** @var list<\Amp\DeferredFuture<void>> readers waiting for the next frame */
+    /** @var list<\Amp\DeferredFuture<null>> readers waiting for the next frame */
     private array $readers = [];
 
     private bool $closed = false;
@@ -51,6 +51,7 @@ final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableS
             return null; // EOF: half-close the exchange
         }
 
+        /** @var \Amp\DeferredFuture<null> $deferred the completion value is never used — drain() completes without one */
         $deferred = new \Amp\DeferredFuture();
         $this->readers[] = $deferred;
         try {

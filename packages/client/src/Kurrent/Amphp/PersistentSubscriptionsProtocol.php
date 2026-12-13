@@ -173,7 +173,11 @@ use Kurrent\PersistentSubscriptionSettings;
         // persistent path (no_retry_count = never retried = 0; wire-verified
         // live: first delivery 0, after a nack-retry 1) so null on the
         // envelope means exactly "not a persistent delivery".
-        $parsed['event'] = [...$parsed['event'], 'retry_count' => $readEvent->hasRetryCount() ? $readEvent->getRetryCount() : 0];
+        // retry_count rides the SAME event array (an optional shape member) —
+        // a spread here would erase the RecordedEventShape for static analysis
+        if (\is_array($parsed['event'])) {
+            $parsed['event']['retry_count'] = $readEvent->hasRetryCount() ? $readEvent->getRetryCount() : 0;
+        }
         // the $> link's OWN envelope: when the group delivers a resolved link,
         // the ACK/NACK correlation id is the LINK's id (the event the group
         // tracks) — the handle must ack the link, not the resolved target
@@ -190,9 +194,10 @@ use Kurrent\PersistentSubscriptionSettings;
      * citations (event_store.client.RecordedEvent shared shape: id=1
      * UUID{structured=1|string=2}, stream_identifier=2{name=3}, revision=3,
      * prepare=4, commit=5, metadata map=6, custom=7, data=8).
+     *
+     * @return null|RecordedEventShape
      */
-    /** @return null|RecordedEventShape */
-    private static function parseRecordedEvent(?object $recorded): ?array
+    private static function parseRecordedEvent(?\Event_store\Client\Persistent_subscriptions\ReadResp\ReadEvent\RecordedEvent $recorded): ?array
     {
         if ($recorded === null) {
             return null;
@@ -210,9 +215,9 @@ use Kurrent\PersistentSubscriptionSettings;
             'content_type' => $metadata['content-type'] ?? null,
             'created_ticks' => $metadata['created'] ?? null,
             'stream_name' => $recorded->getStreamIdentifier()?->getStreamName() ?? '',
-            'stream_revision' => $recorded->getStreamRevision(),
-            'commit_position' => $recorded->getCommitPosition(),
-            'prepare_position' => $recorded->getPreparePosition(),
+            'stream_revision' => (int) $recorded->getStreamRevision(),
+            'commit_position' => (int) $recorded->getCommitPosition(),
+            'prepare_position' => (int) $recorded->getPreparePosition(),
             'data' => $recorded->getData(),
             'custom_metadata' => $recorded->getCustomMetadata() ?: null,
             'metadata' => $metadata === [] ? null : $metadata,
@@ -234,11 +239,19 @@ use Kurrent\PersistentSubscriptionSettings;
         return $identifier;
     }
 
-    /** Create/Update share the options{stream=4, group_name=2, settings=3} shape. */
-    private static function managementOptions(object $req, string $stream, string $group, ?PersistentSubscriptionSettings $settings, string $settingsClass, string $strategyClass): void
+    /**
+     * Create/Update share the options{stream=4, group_name=2, settings=3} shape.
+     * The generated Options/StreamOptions classes are built DYNAMICALLY from
+     * $req::class (one implementation for both req types — the accessors are
+     * identical, protoc-generated) — every member access below is marked for
+     * phpstan because the constructed class name is only known at runtime.
+     */
+    private static function managementOptions(\Event_store\Client\Persistent_subscriptions\CreateReq|\Event_store\Client\Persistent_subscriptions\UpdateReq $req, string $stream, string $group, ?PersistentSubscriptionSettings $settings, string $settingsClass, string $strategyClass): void
     {
-        $options = new ($req::class . '\\Options');
-        $streamOptions = new ($req::class . '\\StreamOptions');
+        /** @var \Event_store\Client\Persistent_subscriptions\CreateReq\Options|\Event_store\Client\Persistent_subscriptions\UpdateReq\Options $options */
+        $options = new ($req::class . '\Options');
+        /** @var \Event_store\Client\Persistent_subscriptions\CreateReq\StreamOptions|\Event_store\Client\Persistent_subscriptions\UpdateReq\StreamOptions $streamOptions */
+        $streamOptions = new ($req::class . '\StreamOptions');
 
         // start-from anchor (StreamOptions.revision_option: revision=2 |
         // start=3 | end=4): null = the official default — END of the stream
@@ -277,7 +290,7 @@ use Kurrent\PersistentSubscriptionSettings;
      * minCheckpointCount 10, maxCheckpointCount 1000, maxSubscriberCount 0
      * (unbounded), extraStatistics false, checkpointAfterMs 0.
      */
-    private static function settings(PersistentSubscriptionSettings $settings, string $settingsClass, string $strategyClass): object
+    private static function settings(PersistentSubscriptionSettings $settings, string $settingsClass, string $strategyClass): \Event_store\Client\Persistent_subscriptions\CreateReq\Settings|\Event_store\Client\Persistent_subscriptions\UpdateReq\Settings
     {
         /** @var CreateReq\Settings|UpdateReq\Settings $s */
         $s = new $settingsClass();
@@ -295,7 +308,9 @@ use Kurrent\PersistentSubscriptionSettings;
         // the enum is per-message nested (CreateReq.ConsumerStrategy vs
         // UpdateReq.ConsumerStrategy) and protoc generates CLASS CONSTANTS,
         // not native PHP enums — map by value explicitly
-        $s->setNamedConsumerStrategy(constant("$strategyClass::" . $settings->namedConsumerStrategy->name));
+        $strategy = constant("$strategyClass::" . $settings->namedConsumerStrategy->name);
+        \is_int($strategy) || throw new KurrentException('the consumer strategy class constant is not an int');
+        $s->setNamedConsumerStrategy($strategy);
 
         return $s;
     }
@@ -488,8 +503,8 @@ use Kurrent\PersistentSubscriptionSettings;
             $connections[] = [
                 'from' => self::capped($connection->getFrom()),
                 'username' => self::capped($connection->getUsername()),
-                'averageItemsPerSecond' => $connection->getAverageItemsPerSecond(),
-                'totalItems' => $connection->getTotalItems(),
+                'averageItemsPerSecond' => (int) $connection->getAverageItemsPerSecond(),
+                'totalItems' => (int) $connection->getTotalItems(),
                 'availableSlots' => $connection->getAvailableSlots(),
             ];
         }
@@ -507,10 +522,10 @@ use Kurrent\PersistentSubscriptionSettings;
             messageTimeoutMs: $info->getMessageTimeoutMilliseconds(),
             maxRetryCount: $info->getMaxRetryCount(),
             namedConsumerStrategy: self::capped($info->getNamedConsumerStrategy()) ?: null,
-            parkedMessageCount: $info->getParkedMessageCount(),
+            parkedMessageCount: (int) $info->getParkedMessageCount(),
             totalInFlightMessages: $info->getTotalInFlightMessages(),
             averagePerSecond: $info->getAveragePerSecond(),
-            totalItems: $info->getTotalItems(),
+            totalItems: (int) $info->getTotalItems(),
             connections: $connections,
         );
     }
@@ -530,14 +545,17 @@ use Kurrent\PersistentSubscriptionSettings;
      * options{all=5 (CreateReq) | 5 (UpdateReq), group_name=2, settings=3},
      * with AllOptions{position=1|start=2|end=3, filter=4|no_filter=5}.
      */
-    private static function managementAllOptions(object $req, string $group, ?PersistentAllOptions $anchor, ?PersistentSubscriptionSettings $settings, string $settingsClass, string $strategyClass): void
+    private static function managementAllOptions(\Event_store\Client\Persistent_subscriptions\CreateReq|\Event_store\Client\Persistent_subscriptions\UpdateReq $req, string $group, ?PersistentAllOptions $anchor, ?PersistentSubscriptionSettings $settings, string $settingsClass, string $strategyClass): void
     {
+        /** @var \Event_store\Client\Persistent_subscriptions\CreateReq\Options|\Event_store\Client\Persistent_subscriptions\UpdateReq\Options $options */
         $options = new ($req::class . '\\Options');
+        /** @var \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions|\Event_store\Client\Persistent_subscriptions\UpdateReq\AllOptions $allOptions */
         $allOptions = new ($req::class . '\\AllOptions');
 
         // anchor: explicit position (INCLUSIVE) | start | end (default)
         $anchorPosition = $anchor?->position;
         if ($anchorPosition !== null) {
+            /** @var \Event_store\Client\Persistent_subscriptions\CreateReq\Position|\Event_store\Client\Persistent_subscriptions\UpdateReq\Position $position */
             $position = new ($req::class . '\\Position');
             $position->setCommitPosition($anchorPosition->commitPosition);
             $position->setPreparePosition($anchorPosition->preparePosition);
@@ -551,9 +569,10 @@ use Kurrent\PersistentSubscriptionSettings;
         // the server-side filter axis — CREATE-only: the proto's
         // UpdateReq.AllOptions has NO filter oneof (an $all group's filter is
         // fixed at create; changing it means delete + re-create)
-        if ($req::class === CreateReq::class) {
+        if ($req instanceof CreateReq) {
+            /** @var \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions $allOptions */
             if ($anchor?->filter !== null) {
-                $allOptions->setFilter(self::allFilterOptions($anchor->filter, $req::class));
+                $allOptions->setFilter(self::allFilterOptions($anchor->filter));
             } else {
                 $allOptions->setNoFilter(new PBEmpty());
             }
@@ -574,12 +593,13 @@ use Kurrent\PersistentSubscriptionSettings;
      * — the same wire rules as the streams-read filter: the server REQUIRES a
      * window, the multiplier governs checkpoint cadence.
      */
-    private static function allFilterOptions(ReadFilter $filter, string $reqClass): object
+    /** @return \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions */
+    private static function allFilterOptions(ReadFilter $filter): \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions
     {
-        $expression = new ($reqClass . '\\AllOptions\\FilterOptions\\Expression');
+        $expression = new \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions\Expression();
         StreamsProtocol::applyExpression($expression, $filter); // same include/exclude shape
 
-        $filterOptions = new ($reqClass . '\\AllOptions\\FilterOptions');
+        $filterOptions = new \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions();
         match ($filter->kind) {
             ReadFilterKind::StreamName => $filterOptions->setStreamIdentifier($expression),
             ReadFilterKind::EventTypePrefix => $filterOptions->setEventType($expression),

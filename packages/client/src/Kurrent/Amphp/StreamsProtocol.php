@@ -58,6 +58,10 @@ final class StreamsProtocol
      *        wire-shaped events
      * @return list<string> framed gRPC messages
      */
+    /** @param string|array{0: 'revision', 1: int} $mode
+     *  @param list<array{uuid: string, data: string, type: string, contentType: string, metadata: null|string}> $events
+     *  @return list<string>
+     */
     public static function appendFrames(string $stream, string|array $mode, array $events): array
     {
         $frames = [Protobuf::grpcFrame(self::appendReqOptions($stream, $mode))];
@@ -278,20 +282,20 @@ final class StreamsProtocol
             // oneof accessors return the SET FIELD NAME (string), not an enum
             $out['current_revision'] = $success->getCurrentRevisionOption() === 'no_stream'
                 ? 'no_stream'
-                : $success->getCurrentRevision();
+                : (int) $success->getCurrentRevision();
             if ($success->getPositionOption() === 'position') {
                 $position = $success->getPosition();
-                $out['position'] = ['commit' => $position?->getCommitPosition(), 'prepare' => $position?->getPreparePosition()];
+                $out['position'] = ['commit' => (int) ($position?->getCommitPosition() ?? 0), 'prepare' => (int) ($position?->getPreparePosition() ?? 0)];
             }
         } elseif ($wrong !== null) {
             $out['result'] = 'wrong_expected_version';
             // 6-11 = post-20.6.0 spellings; 1-5 = older ones
             // 20.6.0 spellings take precedence (oneof accessors = field names)
             $out['current'] = match ($wrong->getCurrentRevisionOption2060()) {
-                'current_revision_20_6_0' => $wrong->getCurrentRevision2060(),
+                'current_revision_20_6_0' => (int) $wrong->getCurrentRevision2060(),
                 'no_stream_20_6_0' => 'no_stream',
                 default => match ($wrong->getCurrentRevisionOption()) {
-                    'current_revision' => $wrong->getCurrentRevision(),
+                    'current_revision' => (int) $wrong->getCurrentRevision(),
                     'current_no_stream' => 'no_stream',
                     default => null,
                 },
@@ -348,21 +352,21 @@ final class StreamsProtocol
             return ['type' => 'confirmation', 'subscription_id' => $confirmation->getSubscriptionId()];
         }
         if (($checkpoint = $resp->getCheckpoint()) !== null) {
-            return ['type' => 'checkpoint', 'commit_position' => $checkpoint->getCommitPosition(), 'prepare_position' => $checkpoint->getPreparePosition()];
+            return ['type' => 'checkpoint', 'commit_position' => (int) $checkpoint->getCommitPosition(), 'prepare_position' => (int) $checkpoint->getPreparePosition()];
         }
         // caught_up/fell_behind carry their own resume checkpoints (streams
         // proto: stream_revision=2 for stream subscriptions, position=3 for
         // \$all) — optional fields, omitted when unpopulated
         if (($caughtUp = $resp->getCaughtUp()) !== null) {
             $resume = ['type' => 'caught_up'];
-            $caughtUp->hasStreamRevision() && $resume['stream_revision'] = $caughtUp->getStreamRevision();
-            ($position = $caughtUp->getPosition()) !== null && $resume['position'] = ['commit' => $position->getCommitPosition(), 'prepare' => $position->getPreparePosition()];
+            $caughtUp->hasStreamRevision() && $resume['stream_revision'] = (int) $caughtUp->getStreamRevision();
+            ($position = $caughtUp->getPosition()) !== null && $resume['position'] = ['commit' => (int) $position->getCommitPosition(), 'prepare' => (int) $position->getPreparePosition()];
             return $resume;
         }
         if (($fellBehind = $resp->getFellBehind()) !== null) {
             $resume = ['type' => 'fell_behind'];
-            $fellBehind->hasStreamRevision() && $resume['stream_revision'] = $fellBehind->getStreamRevision();
-            ($position = $fellBehind->getPosition()) !== null && $resume['position'] = ['commit' => $position->getCommitPosition(), 'prepare' => $position->getPreparePosition()];
+            $fellBehind->hasStreamRevision() && $resume['stream_revision'] = (int) $fellBehind->getStreamRevision();
+            ($position = $fellBehind->getPosition()) !== null && $resume['position'] = ['commit' => (int) $position->getCommitPosition(), 'prepare' => (int) $position->getPreparePosition()];
             return $resume;
         }
 
@@ -372,7 +376,7 @@ final class StreamsProtocol
         }
 
         $parsed = ['type' => 'event', 'event' => self::parseRecordedEvent($readEvent->getEvent())];
-        $parsed['commit_position'] = $readEvent->getCommitPosition(); // uint64 unset = 0, never null (protoc stubs)
+        $parsed['commit_position'] = (int) $readEvent->getCommitPosition(); // uint64 unset = 0, never null; normalized at the boundary
         if ($withLink && $readEvent->getLink() !== null) {
             $parsed['link'] = self::parseRecordedEvent($readEvent->getLink()); // the `$>` link's own envelope
         }
@@ -400,9 +404,9 @@ final class StreamsProtocol
             'content_type' => $metadata['content-type'] ?? null,
             'created_ticks' => $metadata['created'] ?? null,
             'stream_name' => $recorded->getStreamIdentifier()?->getStreamName() ?? '',
-            'stream_revision' => $recorded->getStreamRevision(),
-            'commit_position' => $recorded->getCommitPosition(),
-            'prepare_position' => $recorded->getPreparePosition(),
+            'stream_revision' => (int) $recorded->getStreamRevision(),
+            'commit_position' => (int) $recorded->getCommitPosition(),
+            'prepare_position' => (int) $recorded->getPreparePosition(),
             'data' => $recorded->getData(),
             'custom_metadata' => $recorded->getCustomMetadata() ?: null,
             'metadata' => $metadata === [] ? null : $metadata,
@@ -418,9 +422,9 @@ final class StreamsProtocol
         $id !== null || throw new KurrentException('event id missing on the wire');
         $structured = $id->getStructured();
         if ($structured !== null) {
-            $most = $structured->getMostSignificantBits();
-            $least = $structured->getLeastSignificantBits();
-            $bytes = \pack('N', $most >> 32) . \pack('N', $most) . \pack('N', $least >> 32) . \pack('N', $least);
+            $most = self::uint64Halves($structured->getMostSignificantBits());
+            $least = self::uint64Halves($structured->getLeastSignificantBits());
+            $bytes = \pack('N', $most[0]) . \pack('N', $most[1]) . \pack('N', $least[0]) . \pack('N', $least[1]);
 
             return \vsprintf('%s%s-%s-%s-%s-%s%s%s', \str_split(\bin2hex($bytes), 4));
         }
@@ -477,7 +481,12 @@ final class StreamsProtocol
      * include direction maps 1:1 to the prefix list and the exclude direction
      * is a negative-lookahead regex over the prefixes.
      */
-    public static function applyExpression(object $expression, ReadFilter $filter): void
+    /**
+     * @param \Event_store\Client\Streams\ReadReq\Options\FilterOptions\Expression|\Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions\Expression $expression
+     *        both generated Expression classes carry the same two accessors
+     *        (repeated prefix + regex) — one include/exclude mapping serves both
+     */
+    public static function applyExpression(\Event_store\Client\Streams\ReadReq\Options\FilterOptions\Expression|\Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions\Expression $expression, ReadFilter $filter): void
     {
         if ($filter->include) {
             foreach ($filter->strings as $prefix) {
@@ -500,10 +509,43 @@ final class StreamsProtocol
     /** int64 wire value from 8 big-endian bytes (PHP int is 64-bit; wraps to signed). */
     private static function int64FromBytes(string $eightBytes): int
     {
-        $high = \unpack('N', \substr($eightBytes, 0, 4))[1];
-        $low = \unpack('N', \substr($eightBytes, 4, 4))[1];
+        $high = self::uint32FromBytes(\substr($eightBytes, 0, 4));
+        $low = self::uint32FromBytes(\substr($eightBytes, 4, 4));
 
         return ($high << 32) | $low;
+    }
+
+    /**
+     * A uint64 as the protoc stubs deliver it — int when it fits in PHP's
+     * signed 64-bit, DECIMAL STRING when it does not — as the two unsigned
+     * 32-bit halves [high, low]. Digit-wise accumulation keeps every
+     * intermediate below 2^63 (the MSB-set case is COMMON for v4 UUIDs: the
+     * old `$bits >> 32` on the string form saturated and corrupted the high
+     * half silently).
+     *
+     * @return array{0: int, 1: int}
+     */
+    private static function uint64Halves(int|string $bits): array
+    {
+        if (\is_int($bits)) {
+            return [$bits >> 32, $bits & 0xFFFFFFFF];
+        }
+        $high = 0;
+        $low = 0;
+        foreach (\str_split($bits) as $digit) {
+            $low = $low * 10 + (int) $digit;
+            $high = $high * 10 + ($low >> 32); // $low's bits above 32 carry up
+            $low &= 0xFFFFFFFF;
+        }
+
+        return [$high, $low];
+    }
+
+    private static function uint32FromBytes(string $fourBytes): int
+    {
+        $parts = \unpack('N', $fourBytes);
+        \is_array($parts) && \is_int($parts[1] ?? null) || throw new KurrentException('malformed uint32 wire bytes');
+        return $parts[1];
     }
 
     /** @return array{0:string,1:string} [16 raw bytes, canonical hyphenated string] */
@@ -514,7 +556,10 @@ final class StreamsProtocol
             throw new KurrentException(\sprintf('"%s" is not an RFC 4122 UUID string', $uuid));
         }
 
-        return [\hex2bin($hex), $uuid];
+        $bytes = \hex2bin($hex);
+        \is_string($bytes) || throw new KurrentException(\sprintf('"%s" hex does not decode (odd length?)', $uuid));
+
+        return [$bytes, $uuid];
     }
 
     /** Turn the parsed append result into the typed contract exception. */

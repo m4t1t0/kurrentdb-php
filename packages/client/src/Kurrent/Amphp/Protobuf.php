@@ -117,7 +117,8 @@ final class Protobuf
     /**
      * Decode a message into a list of [field, wire, value] tuples.
      *
-     * @return list<array{0:int,1:int,2:mixed}>
+     * @return list<array{0: int, 1: int, 2: string|int}> value: varint fields
+     *         arrive as int, every byte-carrying field (LEN/I64/I32) as string
      */
     public static function fields(string $buf): array
     {
@@ -163,9 +164,8 @@ final class Protobuf
         return $fields;
     }
 
-    /** Value of the first occurrence of $field, or null. */
-    /** @param list<array{int, int, mixed}> $fields */
-    public static function field(array $fields, int $field): mixed
+    /** @param list<array{0: int, 1: int, 2: string|int}> $fields */
+    public static function field(array $fields, int $field): string|int|null
     {
         foreach ($fields as [$f, , $v]) {
             if ($f === $field) {
@@ -196,7 +196,9 @@ final class Protobuf
     }
 
     /** Incrementally yields complete gRPC frames from body chunks. */
-    /** @param iterable<string> $chunks */
+    /** @param iterable<string> $chunks
+     * @return \Generator<int, string>
+     */
     public static function grpcFrames(iterable $chunks): \Generator
     {
         // 17 MiB = the KurrentDB Go client's maxInboundMessageLength
@@ -209,7 +211,9 @@ final class Protobuf
         foreach ($chunks as $chunk) {
             $buffer .= $chunk;
             while (\strlen($buffer) >= 5) {
-                $len = \unpack('N', \substr($buffer, 1, 4))[1];
+                $framed = \unpack('N', \substr($buffer, 1, 4));
+                \is_array($framed) && \is_int($framed[1] ?? null) || throw new KurrentException('malformed gRPC frame header');
+                $len = $framed[1];
                 $len <= $maxFrame || throw new KurrentException(\sprintf('server sent an oversized gRPC frame (declared %d bytes, cap %d)', $len, $maxFrame));
                 if (\strlen($buffer) < 5 + $len) {
                     break; // wait for the next chunk

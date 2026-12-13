@@ -40,6 +40,7 @@ final class ConnectionDetails
         public readonly bool $verifyCert,
         public readonly null|string $caFile,
         public readonly bool $hasCredentials,
+        /** @var null|\Closure(): string builds the `authorization:` header value (the secret never lands in a property) */
         private readonly null|\Closure $authorization,
     ) {}
 
@@ -205,9 +206,12 @@ final class ConnectionDetails
         $nodePreference = 'leader';
         foreach ($query as $key => $value) {
             if (\strcasecmp((string) $key, 'nodePreference') === 0) {
-                $candidate = \strtolower((string) $value);
+                // parse_str yields scalars OR arrays (NodePreference[]=x) — a
+                // non-scalar is not a node preference value, not a crash
+                $raw = \is_scalar($value) ? (string) $value : '';
+                $candidate = \strtolower($raw);
                 \in_array($candidate, ['leader', 'follower', 'random', 'readonlyreplica'], true) || throw new KurrentException(
-                    \sprintf('unrecognized nodePreference value (a %d-character string; use leader|follower|random|readonlyreplica)', \strlen((string) $value)),
+                    \sprintf('unrecognized nodePreference value (a %d-character string; use leader|follower|random|readonlyreplica)', \strlen($raw)),
                 );
                 $nodePreference = $candidate;
             }
@@ -221,7 +225,7 @@ final class ConnectionDetails
             } elseif (\strcasecmp((string) $key, 'TlsVerifyCert') === 0) {
                 $verifyCert = self::tlsFlag($value, 'TlsVerifyCert');
             } elseif (\strcasecmp((string) $key, 'TlsCaFile') === 0) {
-                $caFile = self::caFile((string) $value);
+                $caFile = self::caFile(\is_scalar($value) ? (string) $value : '');
             }
             // KeepAlive* / cluster discovery via DNS (+discover://) etc. stay
             // parsed-and-ignored (documented deferrals; NodePreference IS parsed

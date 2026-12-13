@@ -181,6 +181,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         return $resolved;
     }
 
+    /** @return \Generator<int, ResolvedEvent, mixed, void> */
     public function reader(string $stream, ?ReadOptions $readOptions = null, ?CallOptions $options = null): \Generator
     {
         $readOptions ??= ReadOptions::stream();
@@ -200,9 +201,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             $options,
         );
 
-        return yield from $this->streamFrames($response, $readOptions->filter);
+        yield from $this->streamFrames($response, $readOptions->filter);
     }
 
+    /** @return \Generator<int, ResolvedEvent, mixed, void> */
     public function readAllEvents(?ReadOptions $readOptions = null, ?CallOptions $options = null): \Generator
     {
         $readOptions ??= ReadOptions::all();
@@ -223,7 +225,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         // server-side filters are applied to the LINK envelope by the server;
         // the client-side belt would double-filter resolved events — belt off
         // whenever the server filtered
-        return yield from $this->streamFrames($response, $readOptions->filter, belt: $readOptions->filter === null);
+        yield from $this->streamFrames($response, $readOptions->filter, belt: $readOptions->filter === null);
     }
 
     public function deleteStream(string $stream, int|ExpectedStreamState $expected, ?CallOptions $options = null): void
@@ -332,7 +334,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             : ($readOptions->limit > 0 ? $readOptions->limit : throw new \InvalidArgumentException('limit must be positive or null (unbounded)'));
     }
 
-    private function startRead(\Closure $frameFactory, ?CallOptions $options): object
+    /** @param \Closure(): string $frameFactory */
+    private function startRead(\Closure $frameFactory, ?CallOptions $options): \Amp\Http\Client\Response
     {
         $result = null;
         $this->transport->sync(function () use (&$result, $frameFactory, $options): void {
@@ -364,6 +367,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      *        deliberately delivered. PHP silently ignores extra positional
      *        args, which is how the original bug hid from runtime tests.
      */
+    /** @param \Amp\Http\Client\Response $response
+     * @return \Generator<int, ResolvedEvent, mixed, void> */
     private function streamFrames(object $response, ?ReadFilter $filter = null, bool $belt = true): \Generator
     {
         try {
@@ -719,7 +724,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                     // redelivery/checkpoints); unknown content is tolerated
                     // for forward compatibility with newer servers
                     match ($parsed['type']) {
-                        'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
+                        'confirmation' => $subscription->setId((string) ($parsed['subscription_id'] ?? '')),
                         'unknown' => null,
                         default => throw new KurrentException('unexpected persistent ReadResp content type'),
                     };
@@ -794,10 +799,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             : ($subscribeOptions->streamRevision ?? 'start');
 
         return $this->buildSubscription(
-            fn (null|int $resume): string => StreamsProtocol::readReq(
+            fn (null|int|array $resume): string => StreamsProtocol::readReq(
                 $stream,
                 0, // count is unused in subscription mode (count_option carries SubscriptionOptions)
-                $resume ?? $from, // a fell-behind resume RE-anchors at the checkpoint revision (null = original anchor)
+                $resume === null ? $from : (\is_int($resume) ? $resume : throw new \LogicException('stream subscriptions never resume from a position')), // a fell-behind resume RE-anchors at the checkpoint revision (null = original anchor)
                 backwards: false, // catch-up subscriptions are forwards-only
                 resolveLinks: $subscribeOptions->resolveLinks,
                 subscription: true,
@@ -824,8 +829,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             : ($allPosition === null ? 'start' : [$allPosition->commitPosition, $allPosition->preparePosition]);
 
         return $this->buildSubscription(
-            fn (null|array $resume): string => StreamsProtocol::readAllReq(
-                $resume ?? $from, // a fell-behind resume RE-anchors at the checkpoint position
+            fn (null|int|array $resume): string => StreamsProtocol::readAllReq(
+                $resume === null ? $from : (\is_array($resume) ? [\is_int($resume[0] ?? null) ? $resume[0] : 0, \is_int($resume[1] ?? null) ? $resume[1] : 0] : throw new \LogicException('$all subscriptions never resume from a revision')), // a fell-behind resume RE-anchors at the checkpoint position
                 0, // count is unused in subscription mode
                 backwards: false, // catch-up subscriptions are forwards-only
                 filter: $subscribeOptions->filter,
@@ -882,6 +887,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      * yielded. `stop()` cancels the pending read — the generator finishes
      * cleanly and the transport closes in `finally`.
      */
+    /** @param \Closure(null|int|array<mixed>): string $requestFactory
+     *        null = the subscription's ORIGINAL anchor (no resume); each axis
+     *        narrows the parameter itself (stream: int, $all: [commit, prepare])
+     */
     private function buildSubscription(\Closure $requestFactory, null|ReadFilter $filter, ?CallOptions $options, bool $clientSideBelt, bool $allAxis = false): CatchupSubscription
     {
         $cancellation = new DeferredCancellation();
@@ -933,8 +942,8 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         // typed failure; truly unknown content is tolerated for
                         // forward compatibility with newer server content oneofs
                         match ($parsed['type']) {
-                            'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
-                            'checkpoint' => $lastPosition = new Position((int) $parsed['commit_position'], (int) $parsed['prepare_position']),
+                            'confirmation' => $subscription->setId((string) ($parsed['subscription_id'] ?? '')),
+                            'checkpoint' => $lastPosition = new Position((int) ($parsed['commit_position'] ?? 0), (int) ($parsed['prepare_position'] ?? 0)),
                             'caught_up' => null,
                             // the fell_behind arm has no side effect HERE —
                             // the resume anchors are picked up by the
