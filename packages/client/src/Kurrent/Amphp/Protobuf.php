@@ -32,7 +32,7 @@ final class Protobuf
         do {
             $byte = $value & 0x7f;
             $value >>= 7;
-            $out .= \chr($byte | ($value !== 0 ? 0x80 : 0));
+            $out .= \pack('C', $byte | ($value !== 0 ? 0x80 : 0)); // pack('C') === chr() for 0..255, without the version-dependent range stubs
         } while ($value !== 0);
 
         return $out;
@@ -77,7 +77,7 @@ final class Protobuf
         $out = '';
         for ($i = 0; $i <= 9; $i++) {
             $chunk = \bindec(\strrev(\str_pad(\substr($bits, $i * 7, 7), 7, '0')));
-            $out .= \chr($chunk | ($i === 9 ? 0x00 : 0x80));
+            $out .= \pack('C', $chunk | ($i === 9 ? 0x00 : 0x80));
         }
 
         return self::tag($field, self::VARINT) . $out;
