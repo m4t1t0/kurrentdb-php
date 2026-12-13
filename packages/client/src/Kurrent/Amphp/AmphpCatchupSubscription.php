@@ -28,7 +28,7 @@ final class AmphpCatchupSubscription implements CatchupSubscription, Subscriptio
 
     private null|SubscriptionEndState $endState = null;
 
-    /** @var \Closure(): \Generator<int, ResolvedEvent, void, null>|null */
+    /** @var \Closure(): \Generator<int, ResolvedEvent, mixed, void>|null */
     private ?\Closure $pump = null;
 
     public function __construct(
@@ -37,7 +37,7 @@ final class AmphpCatchupSubscription implements CatchupSubscription, Subscriptio
 
     /**
      * @internal called once by the client when the subscription is assembled
-     * @param \Closure(): \Generator<int, ResolvedEvent, void, null> $pump
+     * @param \Closure(): \Generator<int, ResolvedEvent, mixed, void> $pump
      *        lazily-invoked generator factory; runs on first iteration.
      *        Separate from construction because the pump closes over this
      *        handle (to receive the confirmation id).
@@ -58,7 +58,7 @@ final class AmphpCatchupSubscription implements CatchupSubscription, Subscriptio
         $this->id ??= $id;
     }
 
-    /** @var \Generator<int, ResolvedEvent, void, null>|null — latched: ONE iterator per subscription */
+    /** @var \Generator<int, ResolvedEvent, mixed, void>|null — latched: ONE iterator per subscription */
     private ?\Generator $iterator = null;
 
     public function getIterator(): \Generator

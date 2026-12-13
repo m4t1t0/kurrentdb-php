@@ -29,7 +29,7 @@ final readonly class FellBehindResume
         );
     }
 
-    /** The `$all` factory's positional anchor ([commit, prepare]) or null. */
+    /** @return array{0: int, 1: int}|null The `$all` factory's positional anchor ([commit, prepare]) or null. */
     public function allPositionPair(): null|array
     {
         return $this->position === null

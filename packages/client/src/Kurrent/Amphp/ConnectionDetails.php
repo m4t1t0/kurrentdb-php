@@ -119,6 +119,7 @@ final class ConnectionDetails
         throw new KurrentException('ConnectionDetails is not serializable (the authorization secret must not ride serialization)');
     }
 
+    /** @param array<string, mixed> $data */
     public function __unserialize(array $data): void
     {
         throw new KurrentException('ConnectionDetails is not serializable (the authorization secret must not ride serialization)');

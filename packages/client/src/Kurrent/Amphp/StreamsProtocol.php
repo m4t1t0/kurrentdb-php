@@ -34,6 +34,18 @@ use Kurrent\ReadFilterKind;
  * Field-order note: the generated serializer may emit fields in a different
  * order than the old hand encoder; protobuf accepts any order, so the wire
  * unit tests pin STRUCTURE (field presence), not full-frame bytes.
+ *
+ * @phpstan-type RecordedEventShape array{
+ *   event_id: string, event_type: null|string, content_type: null|string,
+ *   created_ticks: null|string, stream_name: string, stream_revision: int,
+ *   commit_position: int, prepare_position: int, data: string,
+ *   custom_metadata: null|string, metadata: null|array<string, string>,
+ *   retry_count?: int}
+ * @phpstan-type ReadResponseShape array{
+ *   type: 'event'|'confirmation'|'checkpoint'|'stream_not_found'|'caught_up'|'fell_behind'|'unknown',
+ *   event?: null|RecordedEventShape, link?: null|RecordedEventShape,
+ *   commit_position?: int, prepare_position?: int, subscription_id?: string,
+ *   stream_revision?: int, position?: array{commit: int, prepare: int}}
  */
 final class StreamsProtocol
 {
@@ -55,13 +67,10 @@ final class StreamsProtocol
             $proposed->setId(self::structuredUuid($bytes));
             // the wire metadata map carries only `type` + `content-type`;
             // `created` is server-generated (wire fact, handoff §5.9)
-            $metadata = [
+            $proposed->setMetadata([
                 'type' => $event['type'],
                 'content-type' => $event['contentType'],
-            ];
-            foreach ($metadata as $key => $value) {
-                $proposed->getMetadata()[$key] = $value;
-            }
+            ]);
             if ($event['metadata'] !== null) {
                 $proposed->setCustomMetadata($event['metadata']); // field 3 — dropping it loses user data (review-noted)
             }
@@ -76,6 +85,7 @@ final class StreamsProtocol
     }
 
     /** AppendReq frame 1: Options (the expected_stream_revision oneof). */
+    /** @param string|array{0: 'revision', 1: int} $mode */
     public static function appendReqOptions(string $stream, string|array $mode): string
     {
         $options = new AppendReq\Options();
@@ -98,6 +108,7 @@ final class StreamsProtocol
     }
 
     /** DeleteReq (streams.proto: `message DeleteReq { Options options = 1; }`). */
+    /** @param string|array{0: 'revision', 1: int} $mode */
     public static function deleteReq(string $stream, string|array $mode): string
     {
         $options = new DeleteReq\Options();
@@ -120,6 +131,7 @@ final class StreamsProtocol
     }
 
     /** TombstoneReq (streams.proto: `message TombstoneReq { Options options = 1; }`). */
+    /** @param string|array{0: 'revision', 1: int} $mode */
     public static function tombstoneReq(string $stream, string|array $mode): string
     {
         $options = new TombstoneReq\Options();
@@ -310,12 +322,7 @@ final class StreamsProtocol
      * their own resume checkpoint: stream_revision=2 / position=3 inside
      * their messages — the resume anchors the pump re-anchors from).
      *
-     * @return array{
-     *     type:'event'|'confirmation'|'checkpoint'|'stream_not_found'|'caught_up'|'fell_behind'|'unknown',
-     *     event?:array,link?:array,commit_position?:int,prepare_position?:int,
-     *     subscription_id?:string,stream_revision?:int,
-     *     position?:array{commit:int,prepare:int}
-     * }
+     * @return ReadResponseShape
      */
     public static function parseReadResponse(string $msg, bool $withLink = false): array
     {
@@ -365,9 +372,7 @@ final class StreamsProtocol
         }
 
         $parsed = ['type' => 'event', 'event' => self::parseRecordedEvent($readEvent->getEvent())];
-        if ($readEvent->getCommitPosition() !== null) {
-            $parsed['commit_position'] = $readEvent->getCommitPosition();
-        }
+        $parsed['commit_position'] = $readEvent->getCommitPosition(); // uint64 unset = 0, never null (protoc stubs)
         if ($withLink && $readEvent->getLink() !== null) {
             $parsed['link'] = self::parseRecordedEvent($readEvent->getLink()); // the `$>` link's own envelope
         }
@@ -376,13 +381,16 @@ final class StreamsProtocol
     }
 
     /** RecordedEvent → the read-side shape the client maps onto ResolvedEvent. */
+    /** @return null|RecordedEventShape */
     private static function parseRecordedEvent(?ReadResp\ReadEvent\RecordedEvent $recorded): ?array
     {
         if ($recorded === null) {
             return null;
         }
         $metadata = [];
-        foreach ($recorded->getMetadata() as $key => $value) {
+        /** @var \Google\Protobuf\Internal\MapField<string, string> $metadataMap */
+        $metadataMap = $recorded->getMetadata();
+        foreach ($metadataMap as $key => $value) {
             $metadata[$key] = $value;
         }
 
@@ -417,13 +425,13 @@ final class StreamsProtocol
             return \vsprintf('%s%s-%s-%s-%s-%s%s%s', \str_split(\bin2hex($bytes), 4));
         }
         // protoc 33.5 generates getString() (no underscore — the PHP-safe
-        // rename only applies to message/class names, not methods)
+        // rename only applies to message/class names, not methods); proto3
+        // unset = '' — an empty string is a UUID with NEITHER form, a broken
+        // frame (never a valid event id)
         $string = $id->getString();
-        if (\is_string($string)) {
-            return $string;
-        }
+        $string !== '' || throw new KurrentException('UUID with neither structured (1) nor string (2) form');
 
-        throw new KurrentException('UUID with neither structured (1) nor string (2) form');
+        return $string;
     }
 
     /** event_store.client.StreamIdentifier { bytes stream_name = 3 } — field 3! */

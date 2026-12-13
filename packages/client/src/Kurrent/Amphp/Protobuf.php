@@ -164,6 +164,7 @@ final class Protobuf
     }
 
     /** Value of the first occurrence of $field, or null. */
+    /** @param list<array{int, int, mixed}> $fields */
     public static function field(array $fields, int $field): mixed
     {
         foreach ($fields as [$f, , $v]) {
@@ -195,6 +196,7 @@ final class Protobuf
     }
 
     /** Incrementally yields complete gRPC frames from body chunks. */
+    /** @param iterable<string> $chunks */
     public static function grpcFrames(iterable $chunks): \Generator
     {
         // 17 MiB = the KurrentDB Go client's maxInboundMessageLength

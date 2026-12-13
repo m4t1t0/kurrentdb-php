@@ -1,0 +1,10 @@
+parameters:
+    level: 6
+    paths:
+        - packages/contracts/src
+        - packages/client/src
+        - examples
+    excludePaths:
+        # protoc-generated stubs — the same exclusion the lint loop applies
+        - packages/client/src/Kurrent/Db/Generated
+

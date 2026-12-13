@@ -18,6 +18,7 @@ namespace Kurrent;
  * Iterating yields the events the group assigns to this consumer and does
  * NOT end on its own; terminate it with {@see stop()}.
  */
+/** @extends \IteratorAggregate<int, \Kurrent\ResolvedEvent> */
 interface PersistentSubscription extends \IteratorAggregate
 {
     /**
@@ -30,7 +31,7 @@ interface PersistentSubscription extends \IteratorAggregate
      * SINGLE-USE: a second `getIterator()` throws \LogicException
      * (re-iterating would re-enter the group as a second consumer).
      *
-     * @return \Generator<int, ResolvedEvent, void, null>
+     * @return \Generator<int, ResolvedEvent, mixed, void> the frozen shape: values only (foreach never sends; TReturn is void because stop() ends the loop, not a return value)
      * @throws Exception\KurrentException on transport failure
      * @throws \LogicException on a second iteration
      */

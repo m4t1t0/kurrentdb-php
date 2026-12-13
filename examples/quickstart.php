@@ -60,7 +60,6 @@ echo "Appended 1 more against exact revision {$version}\n\n";
 // ── 2. Read back: the latest version, then the whole stream oldest→newest
 \printf("currentVersion: %d\n", $client->currentVersion($stream));
 foreach ($client->readAll($stream) as $event) {
-    \assert($event instanceof ResolvedEvent);
     \printf("  #%d %s %s\n", $event->revision, $event->eventType, \json_encode($event->data)); // server bytes printed safely (no console spoofing)
 }
 echo "\n";
@@ -83,16 +82,18 @@ $shutdown = async(function () use ($client): void {
 echo "Subscribing (historical replay, then live, ~2s)…\n";
 $subscription = $client->subscribeToStream($stream);
 foreach ($subscription as $event) {
-    \assert($event instanceof ResolvedEvent);
     \printf("  #%d %s\n", $event->revision, $event->eventType);
 }
 $shutdown->await();
 
 // ── 4. Post-mortem: close() marked the handle ClientStopped (ADR-0009),
 //    and every further call on the client now refuses — 'the client is closed'
+// endState() is capability surface (instanceof check — the frozen return
+// type cannot carry it); ?? swallows the null-state read
+$endState = $subscription instanceof \Kurrent\SubscriptionLifecycle ? $subscription->endState() : null;
 \printf(
     "Iterator ended: %s | client closed: %s\n",
-    $subscription->endState()?->name ?? 'unknown',
+    $endState->name ?? 'unknown',
     $client->isClosed() ? 'yes' : 'no',
 );
 

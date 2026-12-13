@@ -38,8 +38,14 @@ use Kurrent\PersistentSubscriptionSettings;
  * The bidirectional Read exchange: ONE initial ReadReq frame upstream, then
  * AckReq/NackReq frames as the consumer acknowledges — the exchange stays
  * open (no half-close) until the subscription ends.
- */
-final class PersistentSubscriptionsProtocol
+ *
+     * @phpstan-import-type RecordedEventShape from \Kurrent\Amphp\StreamsProtocol
+     * @phpstan-type PersistentReadResponseShape array{
+     *   type: 'confirmation'|'event'|'unknown',
+     *   event?: null|RecordedEventShape, link?: null|RecordedEventShape,
+     *   subscription_id?: string, retry_count?: int}
+     */
+    final class PersistentSubscriptionsProtocol
 {
     /** gRPC method path: `/event_store.client.persistent_subscriptions.Persistentsubscriptions/<Method>`. */
     public static function path(string $method): string
@@ -141,6 +147,7 @@ final class PersistentSubscriptionsProtocol
      * correlation id). Event arrays match StreamsProtocol's shape so the
      * client's shared resolvedEvent() helper applies.
      */
+    /** @return PersistentReadResponseShape */
     public static function parseReadResponse(string $msg): array
     {
         $resp = new ReadResp();
@@ -184,13 +191,16 @@ final class PersistentSubscriptionsProtocol
      * UUID{structured=1|string=2}, stream_identifier=2{name=3}, revision=3,
      * prepare=4, commit=5, metadata map=6, custom=7, data=8).
      */
+    /** @return null|RecordedEventShape */
     private static function parseRecordedEvent(?object $recorded): ?array
     {
         if ($recorded === null) {
             return null;
         }
         $metadata = [];
-        foreach ($recorded->getMetadata() as $key => $value) {
+        /** @var \Google\Protobuf\Internal\MapField<string, string> $metadataMap */
+        $metadataMap = $recorded->getMetadata();
+        foreach ($metadataMap as $key => $value) {
             $metadata[$key] = $value;
         }
 

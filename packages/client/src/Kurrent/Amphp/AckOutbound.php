@@ -14,12 +14,15 @@ namespace Kurrent\Amphp;
  * Suspends `read()` between acks (Revolt suspension — the exchange must stay
  * open, not end early) and wakes on the next push.
  */
+/**
+ * @implements \IteratorAggregate<int, string>
+ */
 final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableStream
 {
     /** @var list<string> */
     private array $buffer = [];
 
-    /** @var list<\Amp\DeferredFuture> readers waiting for the next frame */
+    /** @var list<\Amp\DeferredFuture<void>> readers waiting for the next frame */
     private array $readers = [];
 
     private bool $closed = false;
@@ -56,14 +59,19 @@ final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableS
             // the exchange is being torn down: EOF cleanly instead of aborting
             // mid-body-write (a mid-write abort poisons the pooled connection —
             // amphp then re-dispatches the NEXT request and its one-shot body
-            // throws "already been streamed")
-            if ($this->closed) {
+            // throws "already been streamed"). isClosed() is a METHOD on
+            // purpose: close() may have raced the cancellation from another
+            // fiber, and a property read here would trust pre-await narrowing.
+            if ($this->isClosed()) {
                 return null;
             }
             throw $error;
         }
 
-        return $this->buffer === [] ? null : \array_shift($this->buffer);
+        // array_shift([]) === null — no emptiness check (push() may have
+        // appended from the ack fiber while this read was suspended, which
+        // static analysis cannot see across the suspension)
+        return \array_shift($this->buffer);
     }
 
     public function close(): void
@@ -81,6 +89,7 @@ final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableS
     }
 
     /** Traversable compliance (amphp streams are iterable); read-driven. */
+    /** @return \Generator<int, string> */
     public function getIterator(): \Traversable
     {
         while (null !== $chunk = $this->read()) {

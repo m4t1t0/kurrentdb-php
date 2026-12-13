@@ -53,6 +53,10 @@ use Kurrent\ResolvedEvent;
  * CODING_STANDARDS rule 5's transport split; this class is the frozen-method
  * surface + the subscription pumps.
  */
+/**
+ * @phpstan-import-type RecordedEventShape from \Kurrent\Amphp\StreamsProtocol
+ * @phpstan-import-type ReadResponseShape from \Kurrent\Amphp\StreamsProtocol
+ */
 final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscribable, PersistentSubscribable, PersistentSubscribableToAll, PersistentSubscriptionsMaintenance
 {
     private GrpcTransport $transport;
@@ -63,6 +67,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      * abandoned pumps still get stopped by close(), which is exactly the
      * deterministic-shutdown point.
      */
+    /** @var \WeakMap<AmphpCatchupSubscription|AmphpPersistentSubscription, true> */
     private \WeakMap $liveSubscriptions;
 
     public function __construct(#[\SensitiveParameter] string $uri)
@@ -98,8 +103,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         // added mid-loop, and stop() is idempotent, so pass 2 is free.
         foreach ([$this->liveSubscriptions, $this->liveSubscriptions] as $pass) {
             foreach ($pass as $handle => $unused) {
-                \assert($handle instanceof SubscriptionLifecycle);
-                $handle->stop();
+                $handle->stop(); // both concrete handle classes own stop()
             }
         }
         $this->liveSubscriptions = new \WeakMap();
@@ -125,7 +129,9 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     {
         $wireEvents = [];
         $eventCount = 0;
-        foreach ($events as $event) {
+        foreach ($events as $mixedEvent) {
+            /** @var mixed $mixedEvent the frozen docblock promises EventData, but the guard is the runtime contract — callers pass arbitrary values */
+            $event = $mixedEvent;
             $event instanceof EventData || throw new \InvalidArgumentException('append expects EventData items');
             $wireEvents[] = [
                 'uuid' => $event->eventId,
@@ -157,9 +163,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             }
             $this->transport->assertCompleted($response, $context);
 
-            $parsed['position']['commit'] ?? throw new KurrentException('AppendResp.Success carried no position');
-            \is_int($commit = $parsed['position']['commit']) || throw new KurrentException('AppendResp position commit missing');
-            $commitPosition = $commit;
+            $commitPosition = $parsed['position']['commit'] ?? throw new KurrentException('AppendResp.Success carried no position');
         });
 
         \is_int($commitPosition) || throw new KurrentException('append finished without a commit position');
@@ -171,8 +175,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
     {
         $resolved = [];
         foreach ($this->reader($stream, $readOptions ?? ReadOptions::stream(), $options) as $event) {
-            \assert($event instanceof ResolvedEvent);
-            $resolved[] = $event;
+            $resolved[] = $event; // the reader() Generator is typed ResolvedEvent
         }
 
         return $resolved;
@@ -220,7 +223,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         // server-side filters are applied to the LINK envelope by the server;
         // the client-side belt would double-filter resolved events — belt off
         // whenever the server filtered
-        return yield from $this->streamFrames($response, $readOptions->filter, $readOptions->filter === null);
+        return yield from $this->streamFrames($response, $readOptions->filter, belt: $readOptions->filter === null);
     }
 
     public function deleteStream(string $stream, int|ExpectedStreamState $expected, ?CallOptions $options = null): void
@@ -260,10 +263,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             try {
                 foreach (Protobuf::grpcFrames($this->transport->bodyChunks($response)) as $frame) {
                     $parsed = StreamsProtocol::parseReadResponse($frame);
-                    if (($parsed['type'] ?? null) === 'event') {
+                    if ($parsed['type'] === 'event') {
                         $outcome = $parsed['event']['stream_revision'] ?? 0;
                         $found = true;
-                    } elseif (($parsed['type'] ?? null) === 'stream_not_found') {
+                    } elseif ($parsed['type'] === 'stream_not_found') {
                         $outcome = ExpectedStreamState::NoStream;
                         $found = true;
                     }
@@ -294,7 +297,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             try {
                 foreach (Protobuf::grpcFrames($this->transport->bodyChunks($response)) as $frame) {
                     $parsed = StreamsProtocol::parseReadResponse($frame);
-                    if (($parsed['type'] ?? null) === 'event') {
+                    if ($parsed['type'] === 'event') {
                         // the `$all` tail's commit position (ReadResp.ReadEvent
                         // field 3; RecordedEvent field 5 echoes it)
                         $outcome = (int) ($parsed['commit_position'] ?? $parsed['event']['commit_position'] ?? 0);
@@ -352,7 +355,16 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      * Mid-stream transport failures are mapped into the typed contract
      * exceptions; reader() itself never leaves a half-open transport object.
      */
-    private function streamFrames(object $response, ?ReadFilter $filter = null): \Generator
+    /**
+     * @param bool $belt apply the filter CLIENT-side too (reader(): there is
+     *        no server-side filter on single-stream reads); readAllEvents()
+     *        passes belt OFF whenever it sent a SERVER-side filter — the
+     *        server filtered the link envelope, and re-filtering the resolved
+     *        event (streamName = the target's) would drop events the server
+     *        deliberately delivered. PHP silently ignores extra positional
+     *        args, which is how the original bug hid from runtime tests.
+     */
+    private function streamFrames(object $response, ?ReadFilter $filter = null, bool $belt = true): \Generator
     {
         try {
             // ONE framer (Protobuf::grpcFrames — the 17 MiB cap lives there
@@ -363,7 +375,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             try {
                 foreach (Protobuf::grpcFrames($this->transport->bodyChunks($response)) as $payload) {
                     $parsed = StreamsProtocol::parseReadResponse($payload, withLink: true);
-                    if (($parsed['type'] ?? null) === 'stream_not_found') {
+                    if ($parsed['type'] === 'stream_not_found') {
                         // deleted/truncated-before streams read as EMPTY (the
                         // contract's truncate-before semantics; StreamNotFound
                         // is deliberately outside the frozen typed set) — the
@@ -374,7 +386,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                     $resolvedEvent = ($parsed['type'] === 'event' && isset($parsed['event']))
                         ? $this->resolvedEvent($parsed['event'], $parsed['link'] ?? null) // link-only frames (unresolvable targets) are skipped
                         : null;
-                    if ($resolvedEvent !== null && self::passesFilter($resolvedEvent, $filter)) {
+                    if ($resolvedEvent !== null && (!$belt || self::passesFilter($resolvedEvent, $filter))) {
                         yield $resolvedEvent;
                     }
                 }
@@ -409,6 +421,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         return $filter->include ? $matches : !$matches;
     }
 
+    /**
+     * @param RecordedEventShape $event
+     * @param null|RecordedEventShape $linkEvent
+     */
     private function resolvedEvent(array $event, null|array $linkEvent = null): ResolvedEvent
     {
         $created = $event['created_ticks'] ?? null;
@@ -419,10 +435,10 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
             data: (string) $event['data'],
             metadata: $event['custom_metadata'] ?? null, // raw user metadata bytes (custom_metadata field)
             streamName: (string) $event['stream_name'],
-            revision: (int) ($event['stream_revision'] ?? 0), // proto3 omits zero
+            revision: (int) $event['stream_revision'], // proto3 unset = 0 (getters never null)
             position: new Position(
-                (int) ($event['commit_position'] ?? 0),
-                (int) ($event['prepare_position'] ?? 0),
+                (int) $event['commit_position'],
+                (int) $event['prepare_position'],
             ),
             recordedAt: self::createdDate($created),
             contentType: $event['content_type'] ?? EventData::CONTENT_TYPE_OCTET_STREAM,
@@ -460,6 +476,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
         return \sprintf('/event_store.client.streams.%s/%s', $service, $method);
     }
 
+    /** @return string|array{0: 'revision', 1: int} */
     private static function appendMode(int|ExpectedStreamState $expected): string|array
     {
         if ($expected instanceof ExpectedStreamState) {
@@ -701,7 +718,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                     // ReadResp has no read sentinels (the GROUP owns
                     // redelivery/checkpoints); unknown content is tolerated
                     // for forward compatibility with newer servers
-                    match ($parsed['type'] ?? 'unknown') {
+                    match ($parsed['type']) {
                         'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
                         'unknown' => null,
                         default => throw new KurrentException('unexpected persistent ReadResp content type'),
@@ -834,6 +851,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
      *
      * @return FellBehindResume|null null = keep the previous resume anchor
      */
+    /** @param ReadResponseShape $parsed */
     private static function fellBehindResume(array $parsed, ?int $lastStreamRevision, ?Position $lastPosition, bool $allAxis): null|FellBehindResume
     {
         // presence, not truthiness: proto3 omits zero scalars, so a LEGIT
@@ -914,7 +932,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         // transport-handled; known-but-unexpected content is a
                         // typed failure; truly unknown content is tolerated for
                         // forward compatibility with newer server content oneofs
-                        match ($parsed['type'] ?? 'unknown') {
+                        match ($parsed['type']) {
                             'confirmation' => $subscription->setId((string) $parsed['subscription_id']),
                             'checkpoint' => $lastPosition = new Position((int) $parsed['commit_position'], (int) $parsed['prepare_position']),
                             'caught_up' => null,
@@ -933,7 +951,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                         // prefer it, fall back to the last delivered event; the
                         // re-anchor budget turns a hostile endless fell-behind
                         // loop into a typed failure instead of a client DoS
-                        if (($parsed['type'] ?? null) === 'fell_behind') {
+                        if ($parsed['type'] === 'fell_behind') {
                             $resume = self::fellBehindResume($parsed, $lastStreamRevision, $lastPosition, $allAxis) ?? $resume;
                             // no new anchor: keep the previous resume anchor
                             // (initially the subscription's original anchor)

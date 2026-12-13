@@ -37,7 +37,7 @@ final class ReadFilter
         // loud rejection (CODING_STANDARDS rule 4)
         \count($strings) > 0 || throw new \InvalidArgumentException('ReadFilter requires at least one expression string');
         foreach ($strings as $string) {
-            \is_string($string) && $string !== '' || throw new \InvalidArgumentException('ReadFilter expressions must be non-empty strings');
+            $string !== '' || throw new \InvalidArgumentException('ReadFilter expressions must be non-empty strings');
         }
     }
 }

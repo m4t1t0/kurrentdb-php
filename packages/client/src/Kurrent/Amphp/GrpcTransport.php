@@ -37,8 +37,16 @@ final class GrpcTransport
 {
     private ?HttpClient $client = null;
     private bool $serverReady = false;
+
+    /** Fresh read of the readiness flag (defeats narrowing across awaits). */
+    private function serverReadyNow(): bool
+    {
+        return $this->serverReady;
+    }
+
     private null|string $authority = null; // resolved by gossip discovery; null = the connection string's first seed
     private bool $discovering = false; // re-entrancy guard: discovery probes grpcAt, which would ensureServerReady() -> discover() -> ...
+    /** @var \Amp\Future<void>|null */
     private null|\Amp\Future $discoveryDone = null; // concurrent coroutines await the in-flight discovery instead of racing it
     private bool $closed = false; // ADR-0011: close() is terminal and idempotent — every grpcAt() throws once closed
     private readonly string $connectionName; // ADR-0011: one fresh UUIDv4 per client, sent as `connection-name` on EVERY call (Python parity)
@@ -110,6 +118,7 @@ final class GrpcTransport
      * subscription holds the connection indefinitely, so `timeoutMs` is
      * deliberately ignored and `$cancellation` (stop()) is the terminator.
      */
+    /** @param list<string> $frames */
     public function grpc(string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
     {
         return $this->grpcAt(null, $path, $frames, $options, $cancellation, $requiresLeader, $streaming, $outbound, $client);
@@ -122,6 +131,7 @@ final class GrpcTransport
      * during discovery). The authority resolves AFTER ensureServerReady():
      * discovery binds it, and reading it beforehand would race the binding.
      */
+    /** @param list<string> $frames */
     private function grpcAt(null|string $authorityOverride, string $path, array $frames, ?CallOptions $options, ?\Amp\Cancellation $cancellation = null, bool $requiresLeader = false, bool $streaming = false, ?\Amp\ByteStream\ReadableStream $outbound = null, ?HttpClient $client = null): object
     {
         // ADR-0011 (as amended by the v1.0.0 gate review): closed is
@@ -134,7 +144,7 @@ final class GrpcTransport
         // isCancelled), so an already-stopped pump takes its clean
         // ClientStopped arm instead of this throw.
         $this->assertOpen();
-        $timeoutMs = $options?->timeoutMs ?? 30_000;
+        $timeoutMs = $options->timeoutMs ?? 30_000; // ?? swallows the null-$options read
         // readiness FIRST — discovery binds the authority, and the Request
         // below must carry the BOUND node, not the pre-discovery seed
         $this->ensureServerReady();
@@ -174,7 +184,7 @@ final class GrpcTransport
             // silence — the pre-SETTINGS handshake phase is NOT covered:
             // a peer that dies before SETTINGS still hangs, amphp limit)
             $request->setTransferTimeout(0);
-            $request->setInactivityTimeout($options?->inactivityTimeoutSec ?? 0);
+            $request->setInactivityTimeout($options->inactivityTimeoutSec ?? 0); // ?? swallows the null-$options read
         } else {
             $request->setTransferTimeout(\max(1, (int) \ceil($timeoutMs / 1000))); // ceil keeps sub-second deadlines alive
             $request->setInactivityTimeout(20);
@@ -372,7 +382,9 @@ final class GrpcTransport
                 // reports the failure with its own message
             }
         }
-        if ($this->connection->needsDiscovery() && $this->discoveryDone === null && !$this->serverReady) {
+        // serverReadyNow() re-reads the flag: the awaited discovery sets it
+        // from its own fiber — the top-of-function narrowing is stale here
+        if ($this->connection->needsDiscovery() && $this->discoveryDone === null && !$this->serverReadyNow()) {
             $this->discovering = true;
             $this->discoveryDone = \Amp\async(fn () => $this->discover())->finally(function () {
                 $this->discovering = false;

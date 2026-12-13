@@ -22,6 +22,7 @@ namespace Kurrent;
  * RE-ANCHORS the read at the last checkpoint and replays the skipped range,
  * so no events are silently lost.
  */
+/** @extends \IteratorAggregate<int, \Kurrent\ResolvedEvent> */
 interface CatchupSubscription extends \IteratorAggregate
 {
     /**
@@ -34,7 +35,7 @@ interface CatchupSubscription extends \IteratorAggregate
      * SINGLE-USE: a second `getIterator()` throws \LogicException
      * (re-iterating would silently double-deliver every event).
      *
-     * @return \Generator<int, ResolvedEvent, void, null>
+     * @return \Generator<int, ResolvedEvent, mixed, void> the frozen shape: values only (foreach never sends; TReturn is void because stop() ends the loop, not a return value)
      * @throws Exception\KurrentException on transport failure
      * @throws \LogicException on a second iteration
      */

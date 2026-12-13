@@ -28,10 +28,10 @@ final class AmphpPersistentSubscription implements PersistentSubscription, Subsc
 
     private null|SubscriptionEndState $endState = null;
 
-    /** @var \Closure(): \Generator<int, ResolvedEvent, void, null>|null */
+    /** @var \Closure(): \Generator<int, ResolvedEvent, mixed, void>|null */
     private ?\Closure $pump = null;
 
-    /** @var \Generator<int, ResolvedEvent, void, null>|null — latched: ONE iterator per subscription */
+    /** @var \Generator<int, ResolvedEvent, mixed, void>|null — latched: ONE iterator per subscription */
     private ?\Generator $iterator = null;
 
     private ?AckOutbound $outbound = null;
@@ -41,6 +41,7 @@ final class AmphpPersistentSubscription implements PersistentSubscription, Subsc
     ) {}
 
     /** @internal called once by the client when the subscription is assembled */
+    /** @param \Closure(): \Generator<int, ResolvedEvent, mixed, void> $pump */
     public function setPump(\Closure $pump, AckOutbound $outbound): void
     {
         $this->pump ??= $pump;
@@ -87,7 +88,7 @@ final class AmphpPersistentSubscription implements PersistentSubscription, Subsc
      */
     private function deliveryId(ResolvedEvent $event): string
     {
-        return $event->link?->eventId ?? $event->eventId;
+        return $event->link->eventId ?? $event->eventId; // ?? swallows the null-link read
     }
 
     public function stop(): void

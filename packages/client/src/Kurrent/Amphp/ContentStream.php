@@ -10,6 +10,9 @@ namespace Kurrent\Amphp;
  * exactly how gRPC client-streaming calls must be sent (frames + half-close,
  * grpc-go behavior; verified against Kestrel in the spike).
  */
+/**
+ * @implements \IteratorAggregate<int, string>
+ */
 final class ContentStream implements \IteratorAggregate, \Amp\ByteStream\ReadableStream
 {
     /** @var list<string> */
@@ -33,6 +36,7 @@ final class ContentStream implements \IteratorAggregate, \Amp\ByteStream\Readabl
         return $this->chunks[$this->chunkIndex] ?? null;
     }
 
+    /** @return \Generator<int, string> */
     public function getIterator(): \Traversable
     {
         foreach ($this->chunks as $chunk) {
