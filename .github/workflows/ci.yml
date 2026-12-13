@@ -58,3 +58,6 @@ jobs:
 
       - name: Run the acceptance suite
         run: docker compose exec -T php vendor/bin/phpunit
+
+      - name: PHPStan (level max — first-party code, Generated excluded)
+        run: docker compose exec -T php vendor/bin/phpstan analyse --no-progress
