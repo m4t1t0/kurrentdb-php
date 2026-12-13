@@ -30,7 +30,7 @@ use Kurrent\Exception\WrongExpectedVersionException;
  */
 final class RichStatusDecoder
 {
-    private const DETAILS_TRAILER = 'grpc-status-details-bin';
+    private const string DETAILS_TRAILER = 'grpc-status-details-bin';
 
     public static function toException(Trailers $trailers, string $context, ?string $headerBin = null, ?string $status = null): ?\Throwable
     {

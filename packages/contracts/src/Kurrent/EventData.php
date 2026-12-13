@@ -16,8 +16,8 @@ namespace Kurrent;
  */
 final class EventData
 {
-    public const CONTENT_TYPE_JSON = 'application/json';
-    public const CONTENT_TYPE_OCTET_STREAM = 'application/octet-stream';
+    public const string CONTENT_TYPE_JSON = 'application/json';
+    public const string CONTENT_TYPE_OCTET_STREAM = 'application/octet-stream';
 
     /**
      * @param string $eventId RFC 4122 UUID (string form), generated once per event
@@ -56,8 +56,8 @@ final class EventData
         return new self(
             $eventId ?? self::newId(),
             $type,
-            (string) \json_encode($payload, JSON_THROW_ON_ERROR),
-            $metadata === [] ? null : (string) \json_encode($metadata, JSON_THROW_ON_ERROR),
+            \json_encode($payload, JSON_THROW_ON_ERROR),
+            $metadata === [] ? null : \json_encode($metadata, JSON_THROW_ON_ERROR),
             self::CONTENT_TYPE_JSON,
         );
     }

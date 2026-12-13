@@ -61,3 +61,10 @@ jobs:
 
       - name: PHPStan (level max — first-party code, Generated excluded)
         run: docker compose exec -T php vendor/bin/phpstan analyse --no-progress
+
+      # the validator is AST-based, not stub-based — one PHP version keeps its
+      # findings deterministic across the matrix (phpstan runs on BOTH 8.4/8.5
+      # precisely because its findings DO depend on the version's stubs)
+      - name: Rector (architecture validator — dry-run, any diff fails)
+        if: matrix.php == '8.4'
+        run: docker compose exec -T php vendor/bin/rector process --dry-run --no-progress-bar

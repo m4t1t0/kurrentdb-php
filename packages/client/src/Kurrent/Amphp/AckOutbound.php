@@ -30,7 +30,7 @@ final class AckOutbound implements \IteratorAggregate, \Amp\ByteStream\ReadableS
     /** @var list<\Closure> */
     private array $closeCallbacks = [];
 
-    public function __construct(private readonly string $firstFrame)
+    public function __construct(string $firstFrame)
     {
         $this->buffer[] = $firstFrame;
     }

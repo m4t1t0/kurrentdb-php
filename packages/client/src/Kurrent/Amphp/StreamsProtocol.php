@@ -206,7 +206,7 @@ final class StreamsProtocol
         match (true) {
             $from === null || $from === 'start' => $allOption->setStart(new PBEmpty()),
             $from === 'end' => $allOption->setEnd(new PBEmpty()),
-            default => $allOption->setPosition((new ReadReq\Options\Position())
+            default => $allOption->setPosition(new ReadReq\Options\Position()
                 ->setCommitPosition($from[0])
                 ->setPreparePosition($from[1])),
         };

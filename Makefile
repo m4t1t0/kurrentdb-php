@@ -26,7 +26,8 @@ help:
 	@echo "  🔒 make lock      refresh composer.lock content-hash after composer.json edits"
 	@echo "  ✅ make validate  validate composer.json"
 	@echo "  🚀 make quickstart  run the append/read/subscribe/close demo (examples/)"
-	@echo "  🔍 make stan        PHPStan level 6 (contracts + client + examples)"
+	@echo "  🔍 make stan        PHPStan level max (contracts + client + examples)"
+	@echo "  🏛️ make rector      Rector dry-run validator (any diff = a finding)"
 	@echo "──────────────────────────────────────────────────────────"
 
 up:
@@ -42,9 +43,17 @@ test:
 quickstart:
 	docker compose exec -T php php examples/quickstart.php
 
-## stan: PHPStan level 6 over contracts + client + examples (Generated excluded)
+## stan: PHPStan level max over contracts + client + examples (Generated excluded)
 stan:
 	docker compose exec -T php vendor/bin/phpstan analyse --no-progress
+
+## rector: Rector dry-run — the architecture validator (any diff = a finding)
+rector:
+	docker compose exec -T php vendor/bin/rector process --dry-run --no-progress-bar
+
+## rector-fix: apply Rector's rules for real (follow with make test + make stan)
+rector-fix:
+	docker compose exec -T php vendor/bin/rector process --no-progress-bar
 
 down:
 	docker compose down

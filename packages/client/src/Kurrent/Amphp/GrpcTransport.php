@@ -97,7 +97,7 @@ final class GrpcTransport
     {
         $this->assertOpen(); // ADR-0011: a closed transport mints no new exchanges
         return $this->buildHttpClient(new DefaultConnectionFactory(
-            connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
+            connectContext: new \Amp\Socket\ConnectContext()->withTlsContext($this->tlsContext()),
         ));
     }
 
@@ -205,7 +205,7 @@ final class GrpcTransport
     private function httpClient(): HttpClient
     {
         return $this->client ??= $this->buildHttpClient(new DefaultConnectionFactory(
-            connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
+            connectContext: new \Amp\Socket\ConnectContext()->withTlsContext($this->tlsContext()),
         ));
     }
 
@@ -221,7 +221,7 @@ final class GrpcTransport
      */
     private function buildHttpClient(DefaultConnectionFactory $connectionFactory): HttpClient
     {
-        return (new HttpClientBuilder())
+        return new HttpClientBuilder()
             ->retry(0)
             ->intercept(new RemoveRequestHeader('accept'))
             ->intercept(new RemoveRequestHeader('accept-encoding'))
@@ -273,7 +273,7 @@ final class GrpcTransport
                 // seed must not contaminate the shared pool
                 // 5s per probe: an unreachable seed must not stall discovery
                 $response = $this->grpcAt($seedAuthority, GossipProtocol::path(), [GossipProtocol::readFrame()], null, new \Amp\TimeoutCancellation(5.0), client: $this->buildHttpClient(new DefaultConnectionFactory(
-                    connectContext: (new \Amp\Socket\ConnectContext())->withTlsContext($this->tlsContext()),
+                    connectContext: new \Amp\Socket\ConnectContext()->withTlsContext($this->tlsContext()),
                 )));
                 foreach (Protobuf::grpcFrames(self::bodyChunks($response)) as $frame) {
                     $candidates = [...$candidates, ...GossipProtocol::parseClusterInfo($frame)];
@@ -283,7 +283,7 @@ final class GrpcTransport
                 $lastOutcome = Protobuf::sanitizeServerText($error->getMessage());
                 continue; // this seed is not serving gossip — try the next
             } catch (\Throwable $error) {
-                $lastOutcome = \get_class($error) . ': ' . Protobuf::sanitizeServerText($error->getMessage(), 128);
+                $lastOutcome = $error::class . ': ' . Protobuf::sanitizeServerText($error->getMessage(), 128);
                 continue;
             }
         }
@@ -386,7 +386,7 @@ final class GrpcTransport
         // from its own fiber — the top-of-function narrowing is stale here
         if ($this->connection->needsDiscovery() && $this->discoveryDone === null && !$this->serverReadyNow()) {
             $this->discovering = true;
-            $this->discoveryDone = \Amp\async(fn () => $this->discover())->finally(function () {
+            $this->discoveryDone = \Amp\async(fn () => $this->discover())->finally(function (): void {
                 $this->discovering = false;
             });
             try {

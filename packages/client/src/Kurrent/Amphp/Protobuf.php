@@ -13,10 +13,10 @@ use Kurrent\Exception\KurrentException;
  */
 final class Protobuf
 {
-    public const VARINT = 0;
-    public const I64 = 1;
-    public const LEN = 2;
-    public const I32 = 5;
+    public const int VARINT = 0;
+    public const int I64 = 1;
+    public const int LEN = 2;
+    public const int I32 = 5;
 
     public static function tag(int $field, int $wire): string
     {

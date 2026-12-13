@@ -59,7 +59,7 @@ use Kurrent\ResolvedEvent;
  */
 final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscribable, PersistentSubscribable, PersistentSubscribableToAll, PersistentSubscriptionsMaintenance
 {
-    private GrpcTransport $transport;
+    private readonly GrpcTransport $transport;
 
     /**
      * Live subscriptions created by THIS client (ADR-0011), keyed by handle
@@ -193,7 +193,7 @@ final class AmphpKurrentClient implements KurrentClientInterface, CatchupSubscri
                 $stream,
                 self::effectiveLimit($readOptions),
                 $readOptions->backwards
-                    ? ($readOptions->streamRevision === null ? 'end' : $readOptions->streamRevision)
+                    ? ($readOptions->streamRevision ?? 'end')
                     : ($readOptions->streamRevision ?? 'start'),
                 backwards: $readOptions->backwards,
                 resolveLinks: $readOptions->resolveLinks,

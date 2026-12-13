@@ -27,7 +27,7 @@ final class GossipProtocol
     /** Read(GossipReq=Empty): an empty request message, framed. */
     public static function readFrame(): string
     {
-        return Protobuf::grpcFrame((new PBEmpty())->serializeToString());
+        return Protobuf::grpcFrame(new PBEmpty()->serializeToString());
     }
 
     /**

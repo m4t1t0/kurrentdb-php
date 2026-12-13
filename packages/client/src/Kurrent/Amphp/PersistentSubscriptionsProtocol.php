@@ -96,7 +96,7 @@ use Kurrent\PersistentSubscriptionSettings;
         $options->setStreamIdentifier(self::streamIdentifier($stream));
         $options->setGroupName($group);
         $options->setBufferSize(500);
-        $options->setUuidOption((new ReadReq\Options\UUIDOption())->setStructured(new PBEmpty()));
+        $options->setUuidOption(new ReadReq\Options\UUIDOption()->setStructured(new PBEmpty()));
 
         $req = new ReadReq();
         $req->setOptions($options);
@@ -227,7 +227,7 @@ use Kurrent\PersistentSubscriptionSettings;
     /** event UUID string -> shared.UUID{string=2} (the server echoes either form on ack). */
     private static function uuidFromString(string $uuid): UUID
     {
-        return (new UUID())->setString($uuid);
+        return new UUID()->setString($uuid);
     }
 
     /** event_store.client.StreamIdentifier { bytes stream_name = 3 } — field 3. */
@@ -365,7 +365,7 @@ use Kurrent\PersistentSubscriptionSettings;
         $options->setAll(new PBEmpty());
         $options->setGroupName($group);
         $options->setBufferSize(500);
-        $options->setUuidOption((new ReadReq\Options\UUIDOption())->setStructured(new PBEmpty()));
+        $options->setUuidOption(new ReadReq\Options\UUIDOption()->setStructured(new PBEmpty()));
 
         $req = new ReadReq();
         $req->setOptions($options);
@@ -593,7 +593,6 @@ use Kurrent\PersistentSubscriptionSettings;
      * — the same wire rules as the streams-read filter: the server REQUIRES a
      * window, the multiplier governs checkpoint cadence.
      */
-    /** @return \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions */
     private static function allFilterOptions(ReadFilter $filter): \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions
     {
         $expression = new \Event_store\Client\Persistent_subscriptions\CreateReq\AllOptions\FilterOptions\Expression();

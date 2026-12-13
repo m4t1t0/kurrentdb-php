@@ -15,8 +15,6 @@ namespace Kurrent\Amphp;
  */
 final class ContentStream implements \IteratorAggregate, \Amp\ByteStream\ReadableStream
 {
-    /** @var list<string> */
-    private array $chunks;
     private int $chunkIndex = -1;
     private bool $closed = false;
 
@@ -24,9 +22,8 @@ final class ContentStream implements \IteratorAggregate, \Amp\ByteStream\Readabl
     private array $closeCallbacks = [];
 
     /** @param list<string> $chunks */
-    public function __construct(array $chunks)
+    public function __construct(private array $chunks)
     {
-        $this->chunks = $chunks;
     }
 
     public function read(?\Amp\Cancellation $cancellation = null): ?string

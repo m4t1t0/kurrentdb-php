@@ -186,7 +186,7 @@ final class ConnectionDetails
                 $hostEnd = \strpos($target, ']') ?: throw new KurrentException('malformed IPv6 target (missing close bracket)');
                 $host = \trim(\substr($target, 1, $hostEnd - 1), '[]');
                 $socketStr = \substr($target, $hostEnd + 1);
-                $port = \str_starts_with($socketStr, ':') ? self::port((string) \substr($socketStr, 1)) : 2113;
+                $port = \str_starts_with($socketStr, ':') ? self::port(\substr($socketStr, 1)) : 2113;
             } elseif (\str_contains($target, ':')) {
                 [$host, $portStr] = \explode(':', $target, 2);
                 $port = self::port($portStr);
