@@ -291,6 +291,15 @@ If 1–5 work, the rest is filling in API surface.
 7. Adapters for EventSauce / Ecotone
 8. (Optional) pure-PHP implementation behind the same interface
 
+**DECIDED 2026-12-17 (items 1-5 shipped in client v1.0.0; the demo layer
+starts):** the FrankenPHP demo becomes a SEPARATE repository
+(`kurrentdb-demo`, its own session) — plain FrankenPHP runtime
+(PHP 8.5, worker mode) consuming `m4t1t0/kurrentdb-client ^1.0` FROM
+PACKAGIST (the end-user signal: no path repos, no monorepo shortcuts).
+Scope v1 = client used directly; EventSauce integration = possible v2;
+custom xcaddy builds stay gated behind the Go-extension variant
+(Implementation B — not needed for this demo).
+
 **Reference implementation for API design:** the Python client `kurrentdbclient` (by John Bywater) — dynamic language, well documented, translates to PHP more naturally than Java/.NET.
 
 ---

@@ -175,9 +175,16 @@ and `<gh-handle>/kurrentdb-client`, built around the
   harness as an end user would, via `docker-compose.yml` (PHP container +
   KurrentDB).
 - **Test-project growth layers (one repo)**: contract tests + harness
-  (spike onward) → small PHP example app → EventSauce/FrankenPHP demo app
-  only after the adapter phase, where FrankenPHP requires a custom
-  `xcaddy`-built binary (its own Dockerfile, gated behind Implementation B).
+  (spike onward) → small PHP example app (`examples/quickstart.php`,
+  shipped) → **EventSauce/FrankenPHP demo app — DECIDED 2026-12-17: its
+  own repository** (a separate `kurrentdb-demo` project, managed in its
+  own session), NOT the adapter-gated variant: plain FrankenPHP runtime
+  (PHP 8.5, worker mode) running the published pure-PHP client from
+  Packagist — the end-user consumability signal the in-repo example
+  cannot give. Custom `xcaddy` builds stay gated behind the Go-extension
+  variant (Implementation B), which this demo does not need. v1 scope:
+  the client used directly (raw events), EventSauce integration as a
+  possible v2.
 - Local development and testing scripts first; CI (GitHub Actions, Docker
   matrix with current + previous KurrentDB LTS) begins only after the
   contracts interface freezes.
