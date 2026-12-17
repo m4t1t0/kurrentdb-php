@@ -293,7 +293,7 @@ If 1–5 work, the rest is filling in API surface.
 
 **DECIDED 2026-12-17 (items 1-5 shipped in client v1.0.0; the demo layer
 starts):** the FrankenPHP demo becomes a SEPARATE repository
-(`kurrentdb-demo`, its own session) — plain FrankenPHP runtime
+(`kurrentdb-demo-app`, its own session — named in its ADR-0001) — plain FrankenPHP runtime
 (PHP 8.5, worker mode) consuming `m4t1t0/kurrentdb-client ^1.0` FROM
 PACKAGIST (the end-user signal: no path repos, no monorepo shortcuts).
 Scope v1 = client used directly; EventSauce integration = possible v2;

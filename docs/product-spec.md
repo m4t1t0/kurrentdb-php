@@ -177,7 +177,7 @@ and `<gh-handle>/kurrentdb-client`, built around the
 - **Test-project growth layers (one repo)**: contract tests + harness
   (spike onward) → small PHP example app (`examples/quickstart.php`,
   shipped) → **EventSauce/FrankenPHP demo app — DECIDED 2026-12-17: its
-  own repository** (a separate `kurrentdb-demo` project, managed in its
+  own repository** (a separate `kurrentdb-demo-app` project, managed in its
   own session), NOT the adapter-gated variant: plain FrankenPHP runtime
   (PHP 8.5, worker mode) running the published pure-PHP client from
   Packagist — the end-user consumability signal the in-repo example
