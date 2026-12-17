@@ -183,8 +183,10 @@ and `<gh-handle>/kurrentdb-client`, built around the
   Packagist — the end-user consumability signal the in-repo example
   cannot give. Custom `xcaddy` builds stay gated behind the Go-extension
   variant (Implementation B), which this demo does not need. v1 scope:
-  the client used directly (raw events), EventSauce integration as a
-  possible v2.
+  an EventSauce application backed by a KurrentDB `MessageRepository`
+  adapter built on the client (demo repo ADR-0002, 2026-12-17 — the
+  adapter gate above is satisfied by the v1.0.0 freeze; this supersedes
+  the earlier "client used directly, EventSauce as a possible v2" wording).
 - Local development and testing scripts first; CI (GitHub Actions, Docker
   matrix with current + previous KurrentDB LTS) begins only after the
   contracts interface freezes.
