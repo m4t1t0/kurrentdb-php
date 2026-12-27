@@ -1,5 +1,12 @@
 {
   "skills": {
+    "acceptance-test-first": {
+      "commit": "88b924e90dfae1e2778a2bbef8cc813e01b59047",
+      "computedHash": "79a227e293cbc46e42c520f0c269d4e02dfcaa39b125f9108272390f2142d87d",
+      "skillPath": ".agents/skills/acceptance-test-first/SKILL.md",
+      "source": "m4t1t0/agent-harness",
+      "sourceType": "github"
+    },
     "adversarial-reviewer": {
       "commit": "0504c5d6f7b6f18a4f82606eecad1eddb4d2ad5c",
       "computedHash": "2954875927d79240a265f5bc2e37bc0a7a898f2e6e7acb6f857fe202f2c7e8e4",
@@ -40,6 +47,20 @@
       "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40",
       "skillPath": "skills/productivity/grilling/SKILL.md",
       "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "port-spike": {
+      "commit": "88b924e90dfae1e2778a2bbef8cc813e01b59047",
+      "computedHash": "7ee56a69182dbada96e08b150500c7da02b56b4aa44db663647bdee2785016f2",
+      "skillPath": ".agents/skills/port-spike/SKILL.md",
+      "source": "m4t1t0/agent-harness",
+      "sourceType": "github"
+    },
+    "wire-debug": {
+      "commit": "88b924e90dfae1e2778a2bbef8cc813e01b59047",
+      "computedHash": "526627673d03c2429f080dcedd8ccff39c6bb3c6b0203e5a4c6530505a6b7daa",
+      "skillPath": ".agents/skills/wire-debug/SKILL.md",
+      "source": "m4t1t0/agent-harness",
       "sourceType": "github"
     }
   },
