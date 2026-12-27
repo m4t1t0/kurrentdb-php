@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "adversarial-reviewer": {
+      "commit": "0504c5d6f7b6f18a4f82606eecad1eddb4d2ad5c",
+      "computedHash": "2954875927d79240a265f5bc2e37bc0a7a898f2e6e7acb6f857fe202f2c7e8e4",
+      "skillPath": ".agents/skills/adversarial-reviewer/SKILL.md",
+      "source": "m4t1t0/agent-harness",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
