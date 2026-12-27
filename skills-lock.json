@@ -6,6 +6,20 @@
       "skillPath": ".agents/skills/adversarial-reviewer/SKILL.md",
       "source": "m4t1t0/agent-harness",
       "sourceType": "github"
+    },
+    "code-review": {
+      "commit": "a0601fb7b46b716982c90895feb1cae925361290",
+      "computedHash": "9f66c335fbfbe940a1c283d82afc39ce89c506a418533b82008089aa686822e2",
+      "skillPath": ".agents/skills/code-review/SKILL.md",
+      "source": "m4t1t0/agent-harness",
+      "sourceType": "github"
+    },
+    "diagnosing-bugs": {
+      "commit": "a0601fb7b46b716982c90895feb1cae925361290",
+      "computedHash": "8a8f7153155015a391892d2929e4bba4696a7b57c2b56db1e8863399ad7b762a",
+      "skillPath": ".agents/skills/diagnosing-bugs/SKILL.md",
+      "source": "m4t1t0/agent-harness",
+      "sourceType": "github"
     }
   },
   "version": 2
