@@ -57,8 +57,8 @@
       "sourceType": "github"
     },
     "wire-debug": {
-      "commit": "88b924e90dfae1e2778a2bbef8cc813e01b59047",
-      "computedHash": "526627673d03c2429f080dcedd8ccff39c6bb3c6b0203e5a4c6530505a6b7daa",
+      "commit": "b0d421f26310683df3d7919df23293453f3c7e3c",
+      "computedHash": "760d2a9af3efde9f11711768986fdead139511d6e13b6ec9ce2692cab464dae9",
       "skillPath": ".agents/skills/wire-debug/SKILL.md",
       "source": "m4t1t0/agent-harness",
       "sourceType": "github"
