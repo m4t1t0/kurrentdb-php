@@ -56,6 +56,13 @@
       "source": "m4t1t0/agent-harness",
       "sourceType": "github"
     },
+    "skill-harness-policy": {
+      "commit": "4c046ce0466a762d0b5aeb6b0b92c520dcf362a6",
+      "computedHash": "cceb426df71e5c46faf309a9d1513d361b4e9947551cbd9ca50f9c006bde9669",
+      "skillPath": ".agents/skills/skill-harness-policy/SKILL.md",
+      "source": "m4t1t0/agent-harness",
+      "sourceType": "github"
+    },
     "wire-debug": {
       "commit": "b0d421f26310683df3d7919df23293453f3c7e3c",
       "computedHash": "760d2a9af3efde9f11711768986fdead139511d6e13b6ec9ce2692cab464dae9",
