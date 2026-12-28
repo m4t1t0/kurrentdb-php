@@ -187,6 +187,10 @@ and `<gh-handle>/kurrentdb-client`, built around the
   adapter built on the client (demo repo ADR-0002, 2026-12-17 — the
   adapter gate above is satisfied by the v1.0.0 freeze; this supersedes
   the earlier "client used directly, EventSauce as a possible v2" wording).
+   **Shipped: the demo tagged v1.0.0 on 2026-12-28**
+   (github.com/m4t1t0/kurrentdb-demo-app) — 33 tests, all quality gates
+   (PHPStan max, Rector, igor worker-mode audit), CI on KurrentDB
+   latest + LTS.
 - Local development and testing scripts first; CI (GitHub Actions, Docker
   matrix with current + previous KurrentDB LTS) begins only after the
   contracts interface freezes.

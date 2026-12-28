@@ -94,6 +94,15 @@ subscription's consumption loop on the same fiber — use the
 subscription's own `stop()` there; `close()` is for the "I'm done with
 this client" moment (or from another fiber, as the demo shows).
 
+### The consumer app
+
+For the full end-user picture — EventSauce on KurrentDB through this
+client, on FrankenPHP (PHP 8.5, worker mode) with a Symfony API and a
+checkpointed projection consumer — see
+[kurrentdb-demo-app](https://github.com/m4t1t0/kurrentdb-demo-app)
+(v1.0.0). It consumes this client from Packagist and is the demo the
+product spec's growth layers pointed at.
+
 ## Documentation map
 
 | Read | For |
